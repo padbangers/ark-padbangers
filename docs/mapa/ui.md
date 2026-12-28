@@ -71,16 +71,23 @@ Toda entrada acaba en `processUI(buttonId, val, isEncoder)` (`UI.h`). Según el 
 4. Acción del click: `listAction`. Pintado: `displayUI` en `tft.h`.
 5. Si es una app opcional (afinador, scope…), trabaja solo mientras está abierta: se cierra en `setMenu` al salir, y nada en el `loop`.
 
-## Padbangers Shortcuts (fork padbangers/ark-padbangers)
+## Padbangers Shortcuts y Favorites (fork padbangers/ark-padbangers)
 
-Pulsación larga (`SHORTCUT_HOLD`, 500 ms) en MIXER, PROJECT, TRACK, DEVICE y SHIFT + DEVICE, bloque "Padbangers Shortcuts" en `UI.h`:
+Pulsación larga (`SHORTCUT_HOLD`, 500 ms) en MIXER, PROJECT, TRACK y DEVICE, y SHIFT + click / pulsación larga en
+los cuatro encoders del core (GLOBAL CONFIG > Favorites). Bloque "Padbangers Shortcuts" en `UI.h`:
 - `shortcutArm` (al principio de `processUI`): cualquier entrada anula la espera; un botón de modo pulsado sin otro
-  botón mantenido (SHIFT + DEVICE: solo SHIFT) la arma en `shortcutHold`.
-- `shortcutCheck` (en `readUserInputs`, donde ya se lee el botón del core de esa vuelta): pasado `SHORTCUT_HOLD`
-  según `buttonTimer[]`, `shortcutFire`. SHIFT viene del controller y su suelta no llega a `processUI`: se mira aquí.
-- `shortcutFire`: MIXER → `selectTrack(MASTER_TRACK)` + `setMenu(DEVICE_MENU, true)`; DEVICE → como SHIFT + TRACK SEL;
-  PROJECT, TRACK y SHIFT + DEVICE → `shortcutOpenLine` (`setMenu(id)` + `menuEnter()`, como girar y pulsar el encoder:
-  así `makeItSpecial` ve `selMenu` en la línea; con `setMenu(id, true)` vería el menú anterior).
+  botón mantenido la arma en `shortcutHold`.
+- `shortcutCheck` (en `readUserInputs`): pasado
+  `SHORTCUT_HOLD` según `buttonTimer[]`, `shortcutFire`. La suelta de SHIFT no llega a `processUI`: se mira aquí.
+- `shortcutFire`: MIXER → compresor (master, `DEVICE_MENU`); PROJECT → Routing; TRACK → `TRACK_CONFIG_MENU`;
+  DEVICE → `DEVICE_SETTINGS`.
+- **Favorites**: `favPages` (`MenuSystem.h`) es la lista de páginas. En la EEPROM va la posición en esa tabla: las
+  páginas nuevas, **solo al final**, y nunca mover ni quitar una. `favPage[8]` (encoder 1 corta, 1 larga, 2 corta...)
+  se guarda en `FAVORITES_ADDRESS` (256), fuera del bloque; un valor fuera de rango es OFF (`favValid`).
+- `favClick` (en `processUI`, antes de las pantallas): con los dos huecos en OFF el click hace lo de siempre (en los de la
+  derecha, borrar plocks). Con pulsación larga asignada, la corta espera a la suelta (`favRelease`); si la corta está
+  en OFF, repite entonces el click original (`favBypass`).
+- Salir de Favorites guarda, como salir de GLOBAL CONFIG (`isOptionsList`).
 
 ## Trampas
 

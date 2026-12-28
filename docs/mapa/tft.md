@@ -18,6 +18,7 @@ Cada fotograma se dibuja **entero** en un framebuffer en RAM: `printHeader` borr
 | Temas: `struct UiTheme` y tabla `uiThemes[]` (PROGMEM); `applyUiTheme` copia el tema a las variables de color globales (`UiHeader`, `UiCell`, `Green`, `Red`…) | `hardware.h` |
 | Negrita del tema: `uiBold` (EEPROM, bit 7 del byte del tema); macros `HEADER_FONT`, `PARAM_FONT`, `MOD_SMALL_FONT` | `eepromManager.h`, `tft.h` |
 | Fuentes: `Arial_8` a `Arial_12` y sus `_Bold` | `src/st7735_t3_font_Arial.c`, `lib/ST7735_t3/st7735_t3_font_ArialBold.c` |
+| AUTO del osciloscopio (click del encoder de abajo a la izquierda): `scopeStartAuto`, `scopeAutoCheck`, `scopeAutoApply` | `scopeUI.h` |
 | Lista genérica de menús: `displayMenu`, líneas con `drawMenuLineIcon`, `drawMenuGridIcon`, título con `printMenuHeader`, `drawMenuTitleFolder`/`Gear` | `tft.h` |
 | Valor de cada línea: `printMasterToBuffer(buffer, menuId)` (cualquier línea, no solo el master), `printParamToBuffer` | `tft.h` |
 | Formateadores a buffer: `printNoteToBuffer`, `printDecayToBuffer`, `printPercentToBuffer`, `printWaveformToBuffer`, `printBoolToBuffer`, `printChanceToBuffer`… | `tft.h` |

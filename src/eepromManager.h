@@ -16,6 +16,8 @@
 //  0x4C (76) : uiTheme          (1 byte)  — fuera del bloque para no mover la calibración (desde la 103)
 //  0x4D (77) : euclDefaultMask  (1 byte)  — euclidiano de los proyectos nuevos: 1 = Mask; otro valor = Normal (desde la 106)
 //  0x4E (78) : midiEdit         (1 byte)  — GLOBAL CONFIG > MIDI Edit (PerformEdit); fuera de rango (0xFF virgen) = NOTE
+//  0x100 (256): favPage      (8 bytes) — Padbangers fork: GLOBAL CONFIG > Favorites (index in favPages, MenuSystem.h);
+//               out of range (0xFF unwritten) = OFF. Far from the block, so new official settings do not collide
 //  Los ajustes fuera del bloque se inicializan por versión de firmware: ver migrateEeprom()
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -31,6 +33,7 @@ const uint32_t FIRMWARE_VERSION_ADDRESS   = 72;
 const uint32_t UI_THEME_ADDRESS           = 76;
 const uint32_t EUCL_DEFAULT_ADDRESS       = 77;
 const uint32_t MIDI_EDIT_ADDRESS          = 78;
+const uint32_t FAVORITES_ADDRESS          = 256;   // Padbangers Favorites, FAV_SLOTS bytes
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Variables globales — valores por defecto
@@ -72,6 +75,9 @@ uint8_t  cpuMode = 1;
 uint8_t  uiTheme = 0;
 bool     uiBold = true;  // textos en negrita; el bit 7 del byte del tema a 1 = sin negrita (a 0, negrita: así un byte sin ese bit da negrita). Por defecto, Classic en negrita
 bool     euclDefaultMask = true;  // GLOBAL CONFIG > Euclidean: modo del euclidiano en los proyectos nuevos (prj.fv bit 6)
+// Padbangers Favorites: page of each slot (index in favPages, 0 = OFF): encoder 1 short, 1 long, 2 short... 4 long
+const uint8_t FAV_SLOTS = 8;
+uint8_t favPage[FAV_SLOTS] = {};
 uint8_t reverbType = 1;
 enum reverbType_
 {
@@ -167,6 +173,7 @@ void saveEepromItems(EepromItem* items, size_t count)
     EEPROM.write(UI_THEME_ADDRESS, uiTheme | (uiBold ? 0 : 0x80));
     EEPROM.write(EUCL_DEFAULT_ADDRESS, euclDefaultMask ? 1 : 0);
     EEPROM.write(MIDI_EDIT_ADDRESS, midiEdit);
+    for (uint8_t i = 0; i < FAV_SLOTS; i++) EEPROM.write(FAVORITES_ADDRESS + i, favPage[i]);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -306,6 +313,8 @@ void initEeprom()
     // MIDI Edit (desde la 109): sin versión, por rango; una 1.0x tiene ahí 0xFF (EEPROM sin escribir) y arranca en NOTE
     midiEdit = EEPROM.read(MIDI_EDIT_ADDRESS);
     if (midiEdit > PERFORM_EDIT_VEL) midiEdit = PERFORM_EDIT_NOTE;
+    // Favorites: checked against the size of the page table where they are used (favValid, MenuSystem.h)
+    for (uint8_t i = 0; i < FAV_SLOTS; i++) favPage[i] = EEPROM.read(FAVORITES_ADDRESS + i);
 }
 
 #endif

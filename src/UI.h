@@ -884,6 +884,7 @@ void drawCoreLeds()
             bitSet(coreLeds, BUTT_GLOBAL_G);
             break;
         case OPTIONS: 
+        case FAVORITES_MENU:
         case GLOBAL_MENU:
         // case SCALE_EDITOR_2:
             bitSet(coreLeds, BUTT_GLOBAL_R);
@@ -1147,6 +1148,9 @@ static void refreshDeviceConfigItems(MenuItem* list, bool keepSelection)
     }
 }
 
+// GLOBAL CONFIG y su lista Favorites: al salir de ellas se guardan las opciones en la EEPROM
+static inline bool isOptionsList(uint16_t id) { return id == OPTIONS || id == FAVORITES_MENU; }
+
 FLASHMEM
 void setMenu(uint8_t newMenu, bool callBack)
 {
@@ -1169,7 +1173,7 @@ void setMenu(uint8_t newMenu, bool callBack)
     clusterMode = false;
     uint8_t oldMenu_ = selMenu;
     // dentro de la lista de GLOBAL CONFIG: al salir de ella se guardan las opciones en la EEPROM
-    const bool wasInOptions = menu.getCurrentMenu() != nullptr && menu.getCurrentMenu()->id == OPTIONS;
+    const bool wasInOptions = menu.getCurrentMenu() != nullptr && isOptionsList(menu.getCurrentMenu()->id);
     // en la lista de wavetables (al girar suena la tabla del cursor): al salir, se elige o se pregunta (wt::menuExit)
     const bool wasInWavetables = selMenu == WAVETABLE_LOAD && specialUi;
     
@@ -1230,7 +1234,7 @@ void setMenu(uint8_t newMenu, bool callBack)
         }
 
         // se mira la lista (el menú padre), no la línea: así vale para cualquier opción, esté donde esté en el enum
-        const bool inOptions = menu.getCurrentMenu() != nullptr && menu.getCurrentMenu()->id == OPTIONS;
+        const bool inOptions = menu.getCurrentMenu() != nullptr && isOptionsList(menu.getCurrentMenu()->id);
         if(wasInOptions && !inOptions && globalEdit == true)
         {
             saveEeprom();
@@ -4878,6 +4882,14 @@ void mainEdit(uint8_t encId, int8_t rawAmount, int8_t amount, uint8_t menuId)
             euclDefaultMask = !euclDefaultMask;
             globalEdit = true;
             break;
+        case FAV_FIRST ...FAV_LAST: // pulsado y girando, de 10 en 10
+        {
+            const uint8_t slot = menuId - FAV_FIRST;
+            const int8_t step = (amount == 12 || amount == -12) ? rawAmount * 10 : rawAmount;
+            favPage[slot] = constrain((int16_t)favValid(slot) + step, 0, FAV_PAGES - 1);
+            globalEdit = true;
+            break;
+        }
         case UI_THEME:
         {
             // cada tema aparece dos veces: primero con negrita y luego sin ella (la primera opción, Classic en negrita)
@@ -5330,15 +5342,21 @@ static void menuEnter()
     setMenu(DUMB_MENU);
 }
 
-// ---- Padbangers Shortcuts: long press on core mode buttons -------------------------------------------------
-// Holding MIXER, PROJECT, TRACK or DEVICE (or SHIFT + DEVICE) for SHORTCUT_HOLD ms opens a page that otherwise
-// takes several steps. The short press still acts at once, as before; the shortcut follows if the button is
-// still held. It only counts if nothing else was held when the button went down (for SHIFT + DEVICE: only
-// SHIFT), and any other input while holding cancels it (processUI). The hold is checked where readUserInputs()
-// already reads the core buttons, so nothing new runs in the loop. Timing comes from buttonTimer[].
+// ---- Padbangers Shortcuts: long press on mode buttons, SHIFT + core encoders ------------------------------------
+// Holding MIXER, PROJECT, TRACK or DEVICE for SHORTCUT_HOLD ms opens a page that otherwise takes several steps.
+// The short press still acts at once, as before; the shortcut follows if the button is still held.
+// It only counts if nothing else was held when the button went down, and any other input while holding cancels it
+// (processUI).
+// GLOBAL CONFIG > Favorites gives each core encoder two pages: SHIFT + click and SHIFT + long press (favPages,
+// MenuSystem.h). An encoder with both slots OFF does what it always did. With a long press assigned, the short one
+// waits for the release: until then it is not known which one it is.
+// The hold is checked in readUserInputs(), so nothing new runs in the loop. Timing comes from buttonTimer[].
 const uint32_t SHORTCUT_HOLD = 500;          // ms
-const uint8_t SHORTCUT_SHIFT = 0x80;         // flag in shortcutHold: SHIFT was held when the button went down
+const uint8_t SHORTCUT_SHIFT = 0x80;         // flag in shortcutHold: a core encoder pressed with SHIFT (Favorites)
 uint8_t shortcutHold = 0;                    // button id waiting for its long press (| SHORTCUT_SHIFT), 0 = none
+static bool favBypass = false;               // favRelease() is replaying the original SHIFT + click
+
+void processUI(uint8_t buttonId, int8_t val, bool isEncoder);
 
 FLASHMEM
 static bool shortcutOthersHeld(uint8_t id, bool allowShift)
@@ -5364,8 +5382,6 @@ static void shortcutArm(uint8_t id, bool state, bool isEncoder)
         case BUTT_TRACK:
         case BUTT_DEVICE:
             if(!shortcutOthersHeld(id, false)) shortcutHold = id;
-            else if(id == BUTT_DEVICE && buttonRef[BUTT_SHIFT] && !shortcutOthersHeld(id, true))
-                shortcutHold = id | SHORTCUT_SHIFT;
             break;
     }
 }
@@ -5380,39 +5396,151 @@ static void shortcutOpenLine(uint8_t id)
     menuEnter();
 }
 
-// noinline: keeps this UI code in flash (otherwise it is inlined into readUserInputs, which runs from ITCM)
+// master compressor = DEVICE page of the master track
+FLASHMEM
+static void shortcutCompressor()
+{
+    if(!masterSelect) selectTrack(MASTER_TRACK);
+    setMenu(DEVICE_MENU, true);
+}
+
+// root, chord, master size and division: as SHIFT + GRID 16
+FLASHMEM
+static void shortcutMaster()
+{
+    selectTrack(MASTER_TRACK);
+    setMenu(CHORDS_TRACK, true);
+    if(selMenu != CHORDS_TRACK) return;   // "Load before leave?"
+    selMenuControllerOld = selMenuController;
+    selMenuController = selMenu;
+    if(seq.liveRecord == LIVE_RECORD_ARM) seq.liveRecord = LIVE_RECORD_OFF;   // the keyboard is no longer shown
+}
+
+// opens a page of the Favorites table
+FLASHMEM
+static void favOpen(uint8_t index)
+{
+    const FavPage& fav = favPages[index];
+    if(fav.kind == FAV_LINE && specialUi && selMenu == fav.id) return;   // already there
+    switch(fav.id)
+    {
+        case ROOT_MENU:             // OFF
+            return;
+        case COMP_THRESHOLD:
+            shortcutCompressor();
+            return;
+        case CHORDS_TRACK:
+            shortcutMaster();
+            return;
+        case TRACK_MONITOR:         // as SHIFT + TRACK SEL
+            setMenu(TRACK_MONITOR);
+            selMenuController = TRACK_MONITOR;
+            return;
+        case FX_SEND_MENU:          // only the pages of the internal effects that are on, as with MIXER
+            if(!fxInternal(fav.page == 0 ? BUS_AUX2 : BUS_AUX1))
+            {
+                printMsg("This effect is off", false);
+                return;
+            }
+            break;
+        case SAMPLE_LOADER:         // only if the device of the track uses them
+        case WAVETABLE_LOAD:
+            if(masterSelect || !deviceConfigItemShown(fav.id))
+            {
+                printMsg("Not on this track", false);
+                return;
+            }
+            break;
+        case MOD_MENU:
+            popUpTimer = devicePopUp;   // as with MOD
+            break;
+        case MOD_LIST:
+            uiSelect = getModEntry();
+            break;
+    }
+    switch(fav.kind)
+    {
+        case FAV_MENU:
+            clusterPage = fav.page;
+            setMenu(fav.id);
+            break;
+        case FAV_SCREEN:
+            setMenu(fav.id, true);
+            break;
+        case FAV_LINE:
+            shortcutOpenLine(fav.id);
+            break;
+    }
+}
+
+static inline bool favEncoder(uint8_t id) { return id >= ENC_CORE_4 && id <= ENC_SELECT; }
+// first slot of a core encoder: 1 = top left, 2 = top right, 3 = bottom left, 4 = bottom right (the ids go down)
+static inline uint8_t favSlot(uint8_t id) { return (ENC_SELECT - id) * 2; }
+
+// from processUI(): SHIFT + click on a core encoder. true if Favorites takes it
+FLASHMEM
+static bool favClick(uint8_t id)
+{
+    if(favBypass || !buttonRef[BUTT_SHIFT] || shortcutOthersHeld(id, true)) return false;
+    const uint8_t shortPage = favValid(favSlot(id)), longPage = favValid(favSlot(id) + 1);
+    if(longPage != 0) shortcutHold = id | SHORTCUT_SHIFT;
+    else if(shortPage != 0) favOpen(shortPage);
+    else return false;
+    return true;
+}
+
+static bool shortcutDialogOpen()
+{
+    return messageOn == YES_NO_MESSAGE || messageOn == BACKUP_MESSAGE || messageOn == ALERT_MESSAGE;
+}
+
+// noinline (here and below): keeps this UI code in flash (otherwise it is inlined into readUserInputs, in ITCM)
+// SHIFT + core encoder released before its long press: the short one, or the original click if that slot is OFF
+FLASHMEM __attribute__((noinline))
+static void favRelease(uint8_t id)
+{
+    shortcutHold = 0;
+    if(shortcutDialogOpen()) return;
+    displayNeedsUpdate = true;   // before opening: a message shown on the way turns it off, as in processUI()
+    controlNeedsUpdate = true;
+    const uint8_t shortPage = favValid(favSlot(id));
+    if(shortPage != 0) favOpen(shortPage);
+    else
+    {
+        const bool shift = buttonRef[BUTT_SHIFT], enc = buttonRef[id];
+        buttonRef[BUTT_SHIFT] = buttonRef[id] = true;   // as they were when it went down
+        favBypass = true;
+        processUI(id, 1, false);
+        favBypass = false;
+        buttonRef[BUTT_SHIFT] = shift;
+        buttonRef[id] = enc;
+    }
+}
+
 FLASHMEM __attribute__((noinline))
 static void shortcutFire()
 {
     const uint8_t hold = shortcutHold;
     shortcutHold = 0;
-    if(messageOn == YES_NO_MESSAGE || messageOn == BACKUP_MESSAGE || messageOn == ALERT_MESSAGE) return;
-    switch(hold)
+    if(shortcutDialogOpen()) return;
+    displayNeedsUpdate = true;   // see favRelease()
+    controlNeedsUpdate = true;
+    if(hold & SHORTCUT_SHIFT) favOpen(favValid(favSlot(hold & ~SHORTCUT_SHIFT) + 1));
+    else switch(hold)
     {
-        case BUTT_MIXER:                        // master compressor = DEVICE page of the master track
-            if(!masterSelect) selectTrack(MASTER_TRACK);
-            setMenu(DEVICE_MENU, true);
+        case BUTT_MIXER:
+            shortcutCompressor();
             break;
         case BUTT_PROJECT:                      // PROJECT CONFIG > Routing
             shortcutOpenLine(ROUTING_MATRIX);
             break;
-        case BUTT_TRACK:                        // DEVICE CONFIG > Select FX (the master track has no FX)
-            if(masterSelect) return;
-            shortcutOpenLine(DEVICE_FX_ADD);
+        case BUTT_TRACK:
+            setMenu(TRACK_CONFIG_MENU);
             break;
-        case BUTT_DEVICE:                       // input monitor, as SHIFT + TRACK SEL
-            setMenu(TRACK_MONITOR);
-            selMenuController = TRACK_MONITOR;
+        case BUTT_DEVICE:
+            setMenu(DEVICE_SETTINGS);
             break;
-        case BUTT_DEVICE | SHORTCUT_SHIFT:      // DEVICE CONFIG > Sample Pool, only if the track shows it
-            if(masterSelect || !deviceConfigItemShown(SAMPLE_LOADER)) return;
-            shortcutOpenLine(SAMPLE_LOADER);
-            break;
-        default:
-            return;
     }
-    displayNeedsUpdate = true;
-    controlNeedsUpdate = true;
 }
 
 // from readUserInputs(), for the core button it reads in this pass (state unchanged since the last change)
@@ -5420,7 +5548,11 @@ static inline void shortcutCheck(uint8_t id, bool held)
 {
     if(shortcutHold == 0 || id != (shortcutHold & ~SHORTCUT_SHIFT)) return;
     // SHIFT comes from the controller, and its release does not reach processUI: check it here
-    if(!held || ((shortcutHold & SHORTCUT_SHIFT) && !buttonRef[BUTT_SHIFT])) { shortcutHold = 0; return; }
+    if(shortcutHold & SHORTCUT_SHIFT)
+    {
+        if(!held || !buttonRef[BUTT_SHIFT]) { favRelease(id); return; }
+    }
+    else if(!held) { shortcutHold = 0; return; }
     if(buttonTimer[id] >= SHORTCUT_HOLD) shortcutFire();
 }
 // ---- end Padbangers Shortcuts ----------------------------------------------------------------------------------
@@ -5494,6 +5626,9 @@ void processUI(uint8_t buttonId, int8_t val, bool isEncoder = false)
         if(masterSelect == true) selPatt = seq.actPatt[MASTER_TRACK];
 
         selPart = prj.actPart;
+
+        // Padbangers Favorites: SHIFT + click on a core encoder, before any screen uses it
+        if(!isEncoder && state && favEncoder(buttonId) && favClick(buttonId)) return;
 
         // ALL TRACKS: los cuatro encoders del core recorren los tracks, como PREV y NEXT (del 16 al master y al 1)
         if(isEncoder && specialUi == true && selMenu == ALL_TRACKS_VIEW

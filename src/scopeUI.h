@@ -40,6 +40,7 @@ int8_t scopePos[6] = {0, 0, 0, 0, 0, 0};         // offset de cada canal, en med
 uint8_t scopeSync = 0;                           // canal maestro: el que dispara
 int8_t scopeTrig = 2;                            // en medios voltios: +1 V, va mejor con triangulares
 uint8_t scopeSlope = SCOPE_RISING;
+float scopeTrigFine = 0;                         // resto del nivel que pone AUTO, en voltios (TRIG va en pasos de 0,5 V)
 uint8_t scopeParam = SCOPE_PARAM_VOLTS;          // el que edita el encoder de abajo a la derecha
 bool scopeHold = false;
 
@@ -101,6 +102,14 @@ const uint16_t SCOPE_COL_EMPTY = 0x00FF;
 #define SCOPE_COL(top, bottom) (uint16_t)((uint16_t)(top) | ((uint16_t)(bottom) << 8))
 #define SCOPE_COL_TOP(c) (int16_t)((c) & 0xFF)
 #define SCOPE_COL_BOTTOM(c) (int16_t)((c) >> 8)
+
+// AUTO (click del encoder de abajo a la izquierda): mide el canal elegido y ajusta TIME, VOLTS, OFFSET, TRIG y SYNC
+static bool scopeAuto = false;                   // midiendo
+static uint32_t scopeAutoN = 0;                  // tomas desde que empezó
+static uint16_t scopeAutoLo = 0xFFFF, scopeAutoHi = 0; // extremos desde que empezó, en cuentas
+const uint32_t SCOPE_AUTO_DC = 2 * SCOPE_FS;     // 2 s sin que se mueva: tensión fija
+const uint32_t SCOPE_AUTO_MAX = 10 * SCOPE_FS;   // 10 s sin frecuencia: la base más lenta
+const uint16_t SCOPE_AUTO_MIN_RANGE = 16;        // cuentas (~60 mV): por debajo es ruido
 
 // Desde cvAdcUpdate(): una toma de los seis canales (los apagados no se guardan)
 inline void scopeFeed(const uint16_t* values)
@@ -360,6 +369,56 @@ static inline void scopeAddToColumn(uint32_t i)
     }
 }
 
+// Fin de AUTO: ajusta los mandos a lo medido. period: tomas por periodo, 0 sin frecuencia
+FLASHMEM
+static void scopeAutoApply(float period)
+{
+    const uint8_t ch = scopeChannel;
+    const float high = scopeVoltsOf(ch, scopeAutoLo); // más cuentas son menos voltios
+    const float low = scopeVoltsOf(ch, scopeAutoHi);
+    const bool flat = scopeAutoHi - scopeAutoLo < SCOPE_AUTO_MIN_RANGE;
+    const float mid = (high + low) * 0.5f;
+    // señal: la onda en 6 de las 8 divisiones, centrada. Tensión fija: sin offset, para verla respecto a 0 V
+    float span = flat ? 2.0f * fabsf(mid) : high - low;
+    if(!flat && period <= 0.0f) span *= 2.0f; // más lenta que la medida: aún no se ha visto la onda entera
+    uint8_t v = 0;
+    while(v < 3 && span > 6.0f * SCOPE_VOLTS[v]) v++;
+    scopeVolt[ch] = v;
+    const int16_t midHalf = lroundf(mid * 2.0f);
+    scopePos[ch] = flat ? 0 : constrain(-midHalf, -20, 20);
+    if(!flat)
+    {
+        // dos periodos como mínimo en pantalla: la primera base en la que caben
+        uint8_t t = SCOPE_TIME_COUNT - 1;
+        if(period > 0.0f)
+        {
+            t = 0;
+            while(t < SCOPE_TIME_COUNT - 1 && (float)SCOPE_SPC[t] * SCOPE_COLS < 2.0f * period) t++;
+        }
+        scopeTime = t;
+        // el disparo, a media altura de la onda aunque no caiga en un paso de 0,5 V
+        scopeSync = ch;
+        scopeTrig = constrain(midHalf, -10, 20);
+        scopeTrigFine = mid - scopeTrig * 0.5f;
+        if(scopeSlope == SCOPE_AUTO) scopeSlope = SCOPE_RISING;
+    }
+    scopeAuto = false;
+    scopeReset();
+}
+
+// Al final de cada tanda de tomas: ¿hay ya bastante para ajustar?
+FLASHMEM
+static void scopeAutoCheck()
+{
+    const bool moving = scopeAutoHi > scopeAutoLo && scopeAutoHi - scopeAutoLo >= SCOPE_AUTO_MIN_RANGE;
+    if(moving && scopeFreq > 0.0f) scopeAutoApply((float)SCOPE_FS / scopeFreq);
+    // señales lentas (más de 1 s por periodo): basta con un periodo
+    else if(moving && scopeMeasCrossings >= 2 && scopeMeasLastCross - scopeMeasFirst >= SCOPE_FS)
+        scopeAutoApply((scopeMeasLastCross - scopeMeasFirst) / (scopeMeasCrossings - 1));
+    else if(!moving && scopeAutoN >= SCOPE_AUTO_DC) scopeAutoApply(0);
+    else if(scopeAutoN >= SCOPE_AUTO_MAX) scopeAutoApply(0);
+}
+
 FLASHMEM
 static void scopeProcess()
 {
@@ -378,6 +437,15 @@ static void scopeProcess()
     {
         const uint16_t* m = scopeRaw[scopeChannel];
         for(uint16_t i = 0; i < n; i++) scopeMeasureSample(m[i]);
+        if(scopeAuto)
+        {
+            for(uint16_t i = 0; i < n; i++)
+            {
+                if(m[i] < scopeAutoLo) scopeAutoLo = m[i];
+                if(m[i] > scopeAutoHi) scopeAutoHi = m[i];
+            }
+            scopeAutoN += n;
+        }
     }
 
     const uint16_t spc = SCOPE_SPC[scopeTime];
@@ -400,7 +468,7 @@ static void scopeProcess()
     {
         const uint8_t src = scopeTrigSource();
         const bool useTrigger = scopeSlope != SCOPE_AUTO && scopeOn[src];
-        const int16_t level = (int16_t)constrain(scopeRawForVolts(src, scopeTrig * 0.5f), 0.0f, 4095.0f);
+        const int16_t level = (int16_t)constrain(scopeRawForVolts(src, scopeTrig * 0.5f + scopeTrigFine), 0.0f, 4095.0f);
         // en cuentas la entrada está invertida: una subida en voltios es una bajada en cuentas
         const bool rising = scopeSlope == SCOPE_RISING;
         const uint16_t* trig = scopeRaw[src]; // con useTrigger, el canal está encendido y tiene buffer
@@ -444,6 +512,7 @@ static void scopeProcess()
         }
     }
     scopeRawCount = 0;
+    if(scopeAuto) scopeAutoCheck();
 }
 
 // ─── Arranque, parada y mandos ──────────────────────────────────────────────
@@ -469,6 +538,7 @@ void setScope(bool enabled)
         }
         if(missing) printMsg("Not enough memory", false);
         scopeHold = false;
+        scopeAuto = false;
         scopeReset();
         scopeActive = true;
     }
@@ -502,11 +572,14 @@ static void scopeSetOn(uint8_t ch, bool on)
     scopeClearChannel(ch);
 }
 
+void scopeClick(uint8_t knob);
+
 // knob: 0 arriba izquierda (TIME), 1 arriba derecha (canal), 2 abajo izquierda (parámetro), 3 abajo derecha (valor)
 FLASHMEM
 void scopeTurn(uint8_t knob, int8_t amount)
 {
     const uint8_t ch = scopeChannel;
+    scopeAuto = false; // girar cualquier mando cancela AUTO
     switch(knob)
     {
         case 0: // TIME/DIV: se empieza de cero
@@ -544,10 +617,12 @@ void scopeTurn(uint8_t knob, int8_t amount)
                 case SCOPE_PARAM_ONOFF: scopeSetOn(ch, amount > 0); break;
                 case SCOPE_PARAM_TRIG:
                     scopeTrig = constrain((int16_t)scopeTrig + amount, -10, 20);
+                    scopeTrigFine = 0;
                     if(scopeState == SCOPE_WAIT) scopeTrigArmed = false;
                     break;
                 case SCOPE_PARAM_SYNC:
                     scopeSync = constrain((int16_t)scopeSync + amount, 0, 5);
+                    scopeTrigFine = 0;
                     if(scopeTime < SCOPE_ROLL_FROM) scopeRestartSweep();
                     break;
             }
@@ -556,11 +631,31 @@ void scopeTurn(uint8_t knob, int8_t amount)
     displayNeedsUpdate = true;
 }
 
+// Empieza AUTO en el canal elegido (lo enciende si hace falta) o lo cancela si ya estaba midiendo
+FLASHMEM
+static void scopeStartAuto()
+{
+    if(scopeAuto) { scopeAuto = false; return; }
+    if(!scopeOn[scopeChannel]) scopeSetOn(scopeChannel, true);
+    if(!scopeOn[scopeChannel]) return; // sin memoria: ya ha salido el aviso
+    if(scopeHold) scopeClick(0);
+    scopeRawCount = 0;
+    scopeRawGap = false;
+    scopeMeasureReset();
+    scopeFreq = 0;
+    scopeAutoN = 0;
+    scopeAutoLo = 0xFFFF;
+    scopeAutoHi = 0;
+    scopeAuto = true;
+}
+
 FLASHMEM
 void scopeClick(uint8_t knob)
 {
+    if(knob != 2) scopeAuto = false; // HOLD, encender o apagar un canal...: cancela AUTO
     switch(knob)
     {
+        case 2: scopeStartAuto(); break;
         case 0: // HOLD: se congela lo que hay; al soltar, se sigue sin mezclar lo que entró mientras
             scopeHold = !scopeHold;
             scopeRawCount = 0;
@@ -730,7 +825,7 @@ void drawScope()
     }
     // nivel de disparo: triangulito en el borde derecho apuntando hacia dentro, en el color del canal maestro
     const bool triggered = scopeSlope != SCOPE_AUTO && !roll && scopeOn[src];
-    if(triggered) scopeMarker(159, scopeY(src, scopeTrig * 0.5f), false, SCOPE_CH_COLOR(src));
+    if(triggered) scopeMarker(159, scopeY(src, scopeTrig * 0.5f + scopeTrigFine), false, SCOPE_CH_COLOR(src));
 
     // triángulo bajo la letra del canal maestro (SYNC), apuntando a ella
     {
@@ -767,6 +862,14 @@ void drawScope()
         tft.setTextColor(SCOPE_MARKER);
         tft.setCursor(80, SCOPE_GY + 7, true);
         tft.print("HOLD");
+    }
+    // AUTO junto a su encoder, abajo a la izquierda del tubo; mientras mide, encendido
+    {
+        const int16_t w = tft.strPixelLen("AUTO") + 6;
+        tft.fillRoundRect(3, SCOPE_GY + SCOPE_GH - 13, w, 11, 2, scopeAuto ? SCOPE_CH_COLOR(scopeChannel) : SCOPE_GRID);
+        tft.setTextColor(scopeAuto ? Black : SCOPE_TEXT);
+        tft.setCursor(6, SCOPE_GY + SCOPE_GH - 11);
+        tft.print("AUTO");
     }
 
     // arriba, como sus encoders: TIME a la izquierda y el canal que se edita a la derecha

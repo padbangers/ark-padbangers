@@ -1,32 +1,38 @@
 # Padbangers Shortcuts — unofficial firmware for the Befaco ARK
 
 This is a fork of the [official ARK firmware](https://github.com/Befaco/Ark) **1.10** with long-press shortcuts
-on five buttons. Everything else is the official 1.10 firmware, unchanged. It is **not** an official Befaco or
-Tesseract Modular release and is not supported by them.
+on four buttons, favorite pages on the encoders and an AUTO function in the oscilloscope. Everything else is the
+official 1.10 firmware, unchanged. It is **not** an official Befaco or Tesseract Modular release and is not
+supported by them.
 
 | Hold for 0.5 s | Opens |
 |---|---|
 | MIXER | Compressor (selects the master track, then DEVICE) |
 | PROJECT | PROJECT CONFIG › Routing |
-| TRACK | DEVICE CONFIG › Select FX |
-| DEVICE | Input monitor (as SHIFT + TRACK SEL) |
-| SHIFT + DEVICE | DEVICE CONFIG › Sample Pool (only when the device has one) |
+| TRACK | TRACK CONFIG |
+| DEVICE | DEVICE CONFIG |
 
 - A short press acts at once, exactly as before. The shortcut follows if the button is still held after 0.5 s.
-- It only counts when no other button is held (for SHIFT + DEVICE, only SHIFT). Any other button or encoder
-  event while holding cancels it, so combinations such as CONFIG + TRACK stay as they were.
-- Select FX, Routing and Sample Pool open as if you had gone there by hand and clicked the line.
-- GLOBAL CONFIG › System Info shows **Firmware Version 1.10 PB**. The version stored in the EEPROM and in presets
+- It only counts when no other button is held. Any other button or encoder event while holding cancels it, so
+  combinations such as CONFIG + TRACK stay as they were.
+- **Favorites** (GLOBAL CONFIG › Favorites): each of the four encoders below the screen (E1 top left, E2 top right,
+  E3 bottom left, E4 bottom right) can open two pages: *Short* = SHIFT + click, *Long* = SHIFT + hold for 0.5 s.
+  Turn the encoder to choose a page, or OFF. Saved in the ARK (not in the project) when you leave the list.
+  While an encoder has a favorite, SHIFT + click on it no longer clears parameter locks or resets a macro.
+- **AUTO in the SCOPE**: press the bottom left encoder. It sets time, volts, offset and trigger for the selected channel.
+  Turning any encoder cancels it.
+- GLOBAL CONFIG › System Info shows **Firmware Version 1.10 PB2**. The version stored in the EEPROM and in presets
   stays 1.10, so projects and presets behave as with the official firmware.
 
-**Install:** download `ARK_padbangers-shortcuts_1.10-pb1.hex` from the
+**Install:** download `ARK_padbangers-shortcuts_1.10-pb2.hex` from the
 [Releases](https://github.com/padbangers/ark-padbangers/releases) and load it with
 [Teensy Loader](https://www.pjrc.com/teensy/loader.html), as described under *Installing the firmware* below.
 To go back, install the official firmware with the web updater
 at [tesseractmodular.com/ARK](https://tesseractmodular.com/ARK/).
 
-The change is in `src/UI.h` (block "Padbangers Shortcuts", plus one call each in `processUI()` and
-`readUserInputs()`), and the version line of System Info in `src/MenuSystem.h`. Build with
+The shortcuts are in `src/UI.h` (block "Padbangers Shortcuts", called from `processUI()` and
+`readUserInputs()`), the favorite pages in `src/MenuSystem.h` (`favPages`), AUTO in
+`src/scopeUI.h`. Build with
 `pio run -e teensy41`. More: [padbangers.com/ark-shortcuts.html](https://padbangers.com/ark-shortcuts.html).
 
 Licensed like the original under the [PolyForm Noncommercial License 1.0.0](LICENSES/PolyForm-Noncommercial-1.0.0.md)

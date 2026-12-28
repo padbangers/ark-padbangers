@@ -454,10 +454,13 @@ enum mainMenuID
     SCOPE_MENU,
     ROUTING_MATRIX, // matriz de ruteo: sustituye a Gate Out, Device Out y Mixer Mode
     ALL_TRACKS_VIEW, // segunda página de TRACK: matriz de LEDs con las notas de los 16 tracks
+    FAVORITES_MENU,  // Padbangers: GLOBAL CONFIG > Favorites (SHIFT + click / long press of the core encoders)
+        FAV_FIRST,   // encoder 1 short, encoder 1 long, encoder 2 short... encoder 4 long
+        FAV_LAST = FAV_FIRST + 7,
 
     DUMB_MENU = 255
 };
-static_assert(SCOPE_MENU < DUMB_MENU, "los ids de menu caben en uint8_t");
+static_assert(FAV_LAST < DUMB_MENU, "los ids de menu caben en uint8_t");
 
 #define SOURCE_CV_1_ 32 
 #define SOURCE_CV_6_ 37 

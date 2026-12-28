@@ -4495,6 +4495,9 @@ void printMasterToBuffer(char* buffer, uint16_t MenuId) //, bool pl = false, uin
         case UI_THEME:
             sprintf(buffer, "%s", uiThemes[uiTheme].name);
             break;
+        case FAV_FIRST ...FAV_LAST:
+            strcpy(buffer, favPages[favValid(MenuId - FAV_FIRST)].name);
+            break;
         case ENABLE_LIMITER:
             printBoolToBuffer(buffer, prj.enableLimiter);
             break;   
@@ -5059,8 +5062,11 @@ const MenuListStyle* menuListStyle(uint16_t menuId)
     static const MenuListStyle plockLane = {"", 5, 43, 157, 5};
     // solo GAIN tiene valor: se lleva a la derecha, con los triángulos; termina en x=149 y deja 10 px de margen
     static const MenuListStyle deviceConfig = {"+12dB", 79, 44, 150};
+    static const MenuListStyle favorites = {"", 5, 43, 150, 5}; // a la derecha deja sitio a las flechas de scroll
     switch(menuId)
     {
+        case FAVORITES_MENU:
+            return &favorites;
         case PROJECT_CONFIG:
             return &projectConfig;
         case TRACK_MENU:

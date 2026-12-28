@@ -272,6 +272,74 @@ PROGMEM static const MenuLineDef deviceConfigLines[] = {
   {"Wavetable", WAVETABLE_LOAD, true, MENU_LINE_OPENS},
 };
 const uint8_t DEVICE_CONFIG_LINES = sizeof(deviceConfigLines) / sizeof(deviceConfigLines[0]);
+
+// Padbangers Favorites: the pages that SHIFT + click / long press of a core encoder can open (favOpen in UI.h).
+// The EEPROM stores the position in this table: add new pages only at the end, never move or remove one.
+enum FavKind : uint8_t {
+  FAV_MENU,   // setMenu(id): a list or a page with one parameter per encoder
+  FAV_SCREEN, // setMenu(id, true): a page of the root menu with its own screen
+  FAV_LINE    // cursor on the line of its list, and click
+};
+struct FavPage { char name[14]; uint8_t id; FavKind kind; uint8_t page; };
+PROGMEM static const FavPage favPages[] = {
+  {"OFF", ROOT_MENU, FAV_MENU, 0},
+  {"Mixer", MIXER_MENU, FAV_SCREEN, 0},
+  {"Compressor", COMP_THRESHOLD, FAV_SCREEN, 0},      // DEVICE page of the master track
+  {"Delay", FX_SEND_MENU, FAV_MENU, 0},
+  {"Reverb", FX_SEND_MENU, FAV_MENU, 1},
+  {"Mixer Conf.", MIXER_CONFIG, FAV_MENU, 0},
+  {"Routing", ROUTING_MATRIX, FAV_LINE, 0},
+  {"Master", CHORDS_TRACK, FAV_SCREEN, 0},            // root, chord, master size and division
+  {"Scale I", SCALE_EDITOR, FAV_LINE, 0},
+  {"Scale II", SCALE_EDITOR_2, FAV_LINE, 0},
+  {"Track", TRACK_MENU, FAV_MENU, 0},
+  {"All Tracks", ALL_TRACKS_VIEW, FAV_SCREEN, 0},
+  {"Track Conf.", TRACK_CONFIG_MENU, FAV_MENU, 0},
+  {"Monitor", TRACK_MONITOR, FAV_MENU, 0},
+  {"Repeats", REPEATS_MENU, FAV_MENU, 0},
+  {"Move Track", MOVE_TRACK, FAV_LINE, 0},
+  {"Track Name", DEVICE_NAME, FAV_LINE, 0},
+  {"Load Preset", LOAD_DEVICE_2, FAV_LINE, 0},
+  {"Save Preset", SAVE_DEVICE, FAV_LINE, 0},
+  {"Step Edit", STEP_MENU_JON, FAV_MENU, 0},
+  {"Step Menu", STEP_ON, FAV_MENU, 0},
+  {"Micro Steps", MICRO_GRID, FAV_LINE, 0},
+  {"Device", DEVICE_MENU, FAV_SCREEN, 0},
+  {"Dev. Conf.", DEVICE_SETTINGS, FAV_MENU, 0},
+  {"Sel. Device", DEVICE_ADD, FAV_LINE, 0},
+  {"Select FX", DEVICE_FX_ADD, FAV_LINE, 0},
+  {"Sample Pool", SAMPLE_LOADER, FAV_LINE, 0},
+  {"Wavetable", WAVETABLE_LOAD, FAV_LINE, 0},
+  {"Samples SD", SAMPLES_ON_MICROSD, FAV_LINE, 0},
+  {"LFO", LFO_MENU, FAV_MENU, 0},
+  {"Modulation", MOD_MENU, FAV_MENU, 0},
+  {"Mod List", MOD_LIST, FAV_SCREEN, 0},
+  {"P.Locks", MOD_LANE_LIST, FAV_SCREEN, 0},
+  {"Macros", MACRO_MENU, FAV_SCREEN, 0},
+  {"Scene", SCENE_MENU, FAV_MENU, 0},
+  {"Patterns", PATTERN_SELECT_MENU, FAV_MENU, 0},
+  {"Edit Part", PART_SELECT_MENU, FAV_LINE, 0},
+  {"Tempo", TEMPO_MENU, FAV_MENU, 0},
+  {"Tempo Conf.", TEMPO_CONFIG_MENU, FAV_MENU, 0},
+  {"Project", PROJECT_MENU, FAV_MENU, 0},
+  {"Proj. Conf.", PROJECT_CONFIG, FAV_MENU, 0},
+  {"Load Proj.", LOAD_PROJECT, FAV_LINE, 0},
+  {"Save Proj.", SAVE_PROJECT, FAV_LINE, 0},
+  {"Config", CONFIG_MENU, FAV_MENU, 0},
+  {"Global Conf.", OPTIONS, FAV_MENU, 0},
+  {"Favorites", FAVORITES_MENU, FAV_MENU, 0},
+  {"Smpl & Files", SAMPLE_LIBRARY, FAV_MENU, 0},
+  {"Utilities", GLOBAL_MENU, FAV_MENU, 0},
+  {"Scope", SCOPE_MENU, FAV_LINE, 0},
+  {"Tuner", TUNER_MENU, FAV_LINE, 0},
+  {"MIDI Monitor", MIDI_MONITOR, FAV_LINE, 0},
+  {"CV In", CV_IN_CALIBRATION, FAV_LINE, 0},
+  {"System Info", AUDIO_USAGE, FAV_LINE, 0},
+};
+const uint8_t FAV_PAGES = sizeof(favPages) / sizeof(favPages[0]);
+
+// page of a slot; OFF if the EEPROM holds something else (never written, or a newer version with more pages)
+static inline uint8_t favValid(uint8_t slot) { return favPage[slot] < FAV_PAGES ? favPage[slot] : 0; }
 void computerLink();
 
 FLASHMEM void editMainScale()
@@ -468,7 +536,7 @@ void printCpu()
 
   tft.print("Firmware Version ");
   tft.print(firmwareVersion / 100.0f);
-  tft.println(" PB");   // Padbangers Shortcuts
+  tft.println(" PB2");   // Padbangers Shortcuts
 
   float cpu = AudioProcessorUsage();
   if(cpu > 85.0f) tft.setTextColor(Red);
@@ -555,6 +623,14 @@ void initMenu()
   menuOptions->addChild(new MenuItem("Quantize REC", QUANTIZE_RECORD_TO_GRID));
   menuOptions->addChild(new MenuItem("Def.Euclidean", EUCLID_DEFAULT));
   menuOptions->addChild(new MenuItem("UI Theme", UI_THEME));
+  MenuItem* menuFavorites = new MenuItem("Favorites", FAVORITES_MENU);
+  menuOptions->addChild(menuFavorites);
+  for(uint8_t i = 0; i < FAV_SLOTS; i++)
+  {
+    char title[MAX_TITLE_LENGTH];   // short: the longest page name has to fit next to it
+    snprintf(title, sizeof(title), "E%d %s", i / 2 + 1, (i & 1) ? "Long" : "Short");
+    menuFavorites->addChild(new MenuItem(title, FAV_FIRST + i));
+  }
   
   // SAMPLES & FILES: en CONFIG, justo despues de GLOBAL CONFIG
   MenuItem* menuSampleLibrary = new MenuItem("SAMPLES & FILES", SAMPLE_LIBRARY);
