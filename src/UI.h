@@ -5330,6 +5330,101 @@ static void menuEnter()
     setMenu(DUMB_MENU);
 }
 
+// ---- Padbangers Shortcuts: long press on core mode buttons -------------------------------------------------
+// Holding MIXER, PROJECT, TRACK or DEVICE (or SHIFT + DEVICE) for SHORTCUT_HOLD ms opens a page that otherwise
+// takes several steps. The short press still acts at once, as before; the shortcut follows if the button is
+// still held. It only counts if nothing else was held when the button went down (for SHIFT + DEVICE: only
+// SHIFT), and any other input while holding cancels it (processUI). The hold is checked where readUserInputs()
+// already reads the core buttons, so nothing new runs in the loop. Timing comes from buttonTimer[].
+const uint32_t SHORTCUT_HOLD = 500;          // ms
+const uint8_t SHORTCUT_SHIFT = 0x80;         // flag in shortcutHold: SHIFT was held when the button went down
+uint8_t shortcutHold = 0;                    // button id waiting for its long press (| SHORTCUT_SHIFT), 0 = none
+
+FLASHMEM
+static bool shortcutOthersHeld(uint8_t id, bool allowShift)
+{
+    for(uint8_t i = 0; i <= MAX_BUTTONS; i++)
+    {
+        if(i == id || (allowShift && i == BUTT_SHIFT)) continue;
+        if(buttonRef[i]) return true;
+    }
+    return false;
+}
+
+// called from processUI() for every input, before it is handled
+FLASHMEM
+static void shortcutArm(uint8_t id, bool state, bool isEncoder)
+{
+    shortcutHold = 0;
+    if(isEncoder || !state) return;
+    switch(id)
+    {
+        case BUTT_MIXER:
+        case BUTT_PROJECT:
+        case BUTT_TRACK:
+        case BUTT_DEVICE:
+            if(!shortcutOthersHeld(id, false)) shortcutHold = id;
+            else if(id == BUTT_DEVICE && buttonRef[BUTT_SHIFT] && !shortcutOthersHeld(id, true))
+                shortcutHold = id | SHORTCUT_SHIFT;
+            break;
+    }
+}
+
+// a line of a menu list, opened as if the encoder were clicked on it (cursor on the line, then menuEnter):
+// the line's callback runs with selMenu on that line, as on the panel
+FLASHMEM
+static void shortcutOpenLine(uint8_t id)
+{
+    setMenu(id);
+    if(selMenu != id) return;   // e.g. the wavetable list asked "Load before leave?" first
+    menuEnter();
+}
+
+// noinline: keeps this UI code in flash (otherwise it is inlined into readUserInputs, which runs from ITCM)
+FLASHMEM __attribute__((noinline))
+static void shortcutFire()
+{
+    const uint8_t hold = shortcutHold;
+    shortcutHold = 0;
+    if(messageOn == YES_NO_MESSAGE || messageOn == BACKUP_MESSAGE || messageOn == ALERT_MESSAGE) return;
+    switch(hold)
+    {
+        case BUTT_MIXER:                        // master compressor = DEVICE page of the master track
+            if(!masterSelect) selectTrack(MASTER_TRACK);
+            setMenu(DEVICE_MENU, true);
+            break;
+        case BUTT_PROJECT:                      // PROJECT CONFIG > Routing
+            shortcutOpenLine(ROUTING_MATRIX);
+            break;
+        case BUTT_TRACK:                        // DEVICE CONFIG > Select FX (the master track has no FX)
+            if(masterSelect) return;
+            shortcutOpenLine(DEVICE_FX_ADD);
+            break;
+        case BUTT_DEVICE:                       // input monitor, as SHIFT + TRACK SEL
+            setMenu(TRACK_MONITOR);
+            selMenuController = TRACK_MONITOR;
+            break;
+        case BUTT_DEVICE | SHORTCUT_SHIFT:      // DEVICE CONFIG > Sample Pool, only if the track shows it
+            if(masterSelect || !deviceConfigItemShown(SAMPLE_LOADER)) return;
+            shortcutOpenLine(SAMPLE_LOADER);
+            break;
+        default:
+            return;
+    }
+    displayNeedsUpdate = true;
+    controlNeedsUpdate = true;
+}
+
+// from readUserInputs(), for the core button it reads in this pass (state unchanged since the last change)
+static inline void shortcutCheck(uint8_t id, bool held)
+{
+    if(shortcutHold == 0 || id != (shortcutHold & ~SHORTCUT_SHIFT)) return;
+    // SHIFT comes from the controller, and its release does not reach processUI: check it here
+    if(!held || ((shortcutHold & SHORTCUT_SHIFT) && !buttonRef[BUTT_SHIFT])) { shortcutHold = 0; return; }
+    if(buttonTimer[id] >= SHORTCUT_HOLD) shortcutFire();
+}
+// ---- end Padbangers Shortcuts ----------------------------------------------------------------------------------
+
 // mirar si usamos selStep o actStep y cosas así...
 // Botones de modo (TRACK, PATTERN, STEP, FILL, MUTE): mantenidos cambian el controller y al soltarlos
 // tras una pulsación larga se vuelve al de antes. Con varios a la vez, el modo de partida se guarda solo
@@ -5369,6 +5464,11 @@ void processUI(uint8_t buttonId, int8_t val, bool isEncoder = false)
     // cualquier entrada (core, controller, encoders, respuestas SÍ/NO) puede cambiar los LEDs del controller;
     // el loop los repinta como mucho cada BUTT_LED_REFRESH
     controlNeedsUpdate = true;
+
+    // Padbangers Shortcuts: any input cancels a pending long press; a mode button may start one
+    // (not while a dialog takes the input)
+    shortcutArm(buttonId, state && messageOn != ALERT_MESSAGE && messageOn != YES_NO_MESSAGE
+        && messageOn != BACKUP_MESSAGE, isEncoder);
 
     // cartel de error: lo cierra cualquier botón, y esa pulsación no hace nada más
     if(messageOn == ALERT_MESSAGE)
@@ -7594,7 +7694,9 @@ void readUserInputs()
             {
                 processUI(buttonId, readState_);
             }
+            else shortcutCheck(buttonId, false);   // released: no long press (Padbangers Shortcuts)
         }
+        else shortcutCheck(buttonId, readState_);  // still held: long press? (Padbangers Shortcuts)
     }
 
     // funcion para leer botones del core:

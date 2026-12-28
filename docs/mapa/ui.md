@@ -71,6 +71,17 @@ Toda entrada acaba en `processUI(buttonId, val, isEncoder)` (`UI.h`). Según el 
 4. Acción del click: `listAction`. Pintado: `displayUI` en `tft.h`.
 5. Si es una app opcional (afinador, scope…), trabaja solo mientras está abierta: se cierra en `setMenu` al salir, y nada en el `loop`.
 
+## Padbangers Shortcuts (fork padbangers/ark-padbangers)
+
+Pulsación larga (`SHORTCUT_HOLD`, 500 ms) en MIXER, PROJECT, TRACK, DEVICE y SHIFT + DEVICE, bloque "Padbangers Shortcuts" en `UI.h`:
+- `shortcutArm` (al principio de `processUI`): cualquier entrada anula la espera; un botón de modo pulsado sin otro
+  botón mantenido (SHIFT + DEVICE: solo SHIFT) la arma en `shortcutHold`.
+- `shortcutCheck` (en `readUserInputs`, donde ya se lee el botón del core de esa vuelta): pasado `SHORTCUT_HOLD`
+  según `buttonTimer[]`, `shortcutFire`. SHIFT viene del controller y su suelta no llega a `processUI`: se mira aquí.
+- `shortcutFire`: MIXER → `selectTrack(MASTER_TRACK)` + `setMenu(DEVICE_MENU, true)`; DEVICE → como SHIFT + TRACK SEL;
+  PROJECT, TRACK y SHIFT + DEVICE → `shortcutOpenLine` (`setMenu(id)` + `menuEnter()`, como girar y pulsar el encoder:
+  así `makeItSpecial` ve `selMenu` en la línea; con `setMenu(id, true)` vería el menú anterior).
+
 ## Trampas
 
 - **`selMenu` es `uint8_t`**: los ids de menú tienen que quedar por debajo de `DUMB_MENU` (255). Hay un `static_assert` que lo comprueba.
