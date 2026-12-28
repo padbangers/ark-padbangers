@@ -105,11 +105,16 @@ const uint16_t SCOPE_COL_EMPTY = 0x00FF;
 
 // AUTO (click del encoder de abajo a la izquierda): mide el canal elegido y ajusta TIME, VOLTS, OFFSET, TRIG y SYNC
 static bool scopeAuto = false;                   // midiendo
+static bool scopeFollow = false;                 // AUTO encendido: vuelve a medir si la señal deja de caber (apagado al abrir)
+static bool scopeRemeasure = false;              // la medida en curso la ha pedido scopeFollowCheck, no el usuario
+static int32_t scopeFollowN = 0;                 // tomas que lleva la señal sin caber; negativo: espera tras medir en vano
 static uint32_t scopeAutoN = 0;                  // tomas desde que empezó
 static uint16_t scopeAutoLo = 0xFFFF, scopeAutoHi = 0; // extremos desde que empezó, en cuentas
 const uint32_t SCOPE_AUTO_DC = 2 * SCOPE_FS;     // 2 s sin que se mueva: tensión fija
 const uint32_t SCOPE_AUTO_MAX = 10 * SCOPE_FS;   // 10 s sin frecuencia: la base más lenta
 const uint16_t SCOPE_AUTO_MIN_RANGE = 16;        // cuentas (~60 mV): por debajo es ruido
+const uint16_t SCOPE_AUTO_SMALL = 64;            // cuentas (~0,24 V): por debajo puede ser ruido
+const int32_t SCOPE_FOLLOW_HOLD = SCOPE_FS / 2;  // 0,5 s sin caber antes de volver a medir
 
 // Desde cvAdcUpdate(): una toma de los seis canales (los apagados no se guardan)
 inline void scopeFeed(const uint16_t* values)
@@ -331,6 +336,19 @@ static inline void scopeMeasureSample(int16_t v)
         hi = max(hi, scopeMeasWinHi[w]);
     }
     const uint8_t ch = scopeChannel;
+    if(scopeAuto)
+    {
+        // AUTO: niveles sobre todo lo visto desde que empezó. En un gate lento, las ventanas sin flanco solo tienen
+        // ruido y se mediría su frecuencia: si la señal resulta ser mucho mayor, lo contado hasta aquí no vale
+        lo = min(lo, scopeAutoLo);
+        hi = max(hi, scopeAutoHi);
+        if(scopeMeasLevels && (hi - lo) * 2 > (scopeMeasHigh - scopeMeasLow) * 6)
+        {
+            scopeFreq = 0;
+            scopeMeasCrossings = 0;
+            scopeMeasArmed = false;
+        }
+    }
     const int16_t range = (int16_t)hi - (int16_t)lo;
     scopeHasLevel = true;
     scopeVpp = scopeVoltsOf(ch, lo) - scopeVoltsOf(ch, hi); // más cuentas son menos voltios
@@ -381,6 +399,14 @@ static void scopeAutoApply(float period)
     // señal: la onda en 6 de las 8 divisiones, centrada. Tensión fija: sin offset, para verla respecto a 0 V
     float span = flat ? 2.0f * fabsf(mid) : high - low;
     if(!flat && period <= 0.0f) span *= 2.0f; // más lenta que la medida: aún no se ha visto la onda entera
+    scopeAuto = false;
+    scopeFollowN = 0;
+    if(scopeRemeasure)
+    {
+        // siguiendo la señal: si ya no la hay, o no se sabe su periodo, se queda todo como está
+        scopeRemeasure = false;
+        if(period <= 0.0f || scopeAutoHi - scopeAutoLo < SCOPE_AUTO_SMALL) { scopeFollowN = -(int32_t)SCOPE_AUTO_DC; return; }
+    }
     uint8_t v = 0;
     while(v < 3 && span > 6.0f * SCOPE_VOLTS[v]) v++;
     scopeVolt[ch] = v;
@@ -388,12 +414,14 @@ static void scopeAutoApply(float period)
     scopePos[ch] = flat ? 0 : constrain(-midHalf, -20, 20);
     if(!flat)
     {
-        // dos periodos como mínimo en pantalla: la primera base en la que caben
+        // dos periodos como mínimo en pantalla: la primera base en la que caben. Desde SCOPE_ROLL_FROM no hay disparo y
+        // la onda corre: si en la última base con disparo cabe un periodo entero, se queda en ella
         uint8_t t = SCOPE_TIME_COUNT - 1;
         if(period > 0.0f)
         {
             t = 0;
             while(t < SCOPE_TIME_COUNT - 1 && (float)SCOPE_SPC[t] * SCOPE_COLS < 2.0f * period) t++;
+            if(t >= SCOPE_ROLL_FROM && period <= (float)SCOPE_SPC[SCOPE_ROLL_FROM - 1] * SCOPE_COLS) t = SCOPE_ROLL_FROM - 1;
         }
         scopeTime = t;
         // el disparo, a media altura de la onda aunque no caiga en un paso de 0,5 V
@@ -402,8 +430,69 @@ static void scopeAutoApply(float period)
         scopeTrigFine = mid - scopeTrig * 0.5f;
         if(scopeSlope == SCOPE_AUTO) scopeSlope = SCOPE_RISING;
     }
-    scopeAuto = false;
     scopeReset();
+}
+
+// Empieza a medir el canal elegido
+FLASHMEM
+static void scopeAutoMeasure(bool remeasure)
+{
+    scopeRawCount = 0;
+    scopeRawGap = false;
+    scopeMeasureReset();
+    scopeFreq = 0;
+    scopeAutoN = 0;
+    scopeAutoLo = 0xFFFF;
+    scopeAutoHi = 0;
+    scopeRemeasure = remeasure;
+    scopeAuto = true;
+}
+
+FLASHMEM
+static void scopeAutoOff()
+{
+    scopeAuto = scopeFollow = scopeRemeasure = false;
+    scopeFollowN = 0;
+}
+
+// ¿Ha dejado de caber la señal con los mandos de ahora? Con margen: lo que ajusta AUTO nunca lo cumple
+FLASHMEM
+static bool scopeMisfit()
+{
+    if(!scopeHasLevel || scopeVpp < SCOPE_AUTO_SMALL * 62.5f / 17000.0f) return false; // sin señal: se queda como está
+    const float screen = (float)SCOPE_SPC[scopeTime] * SCOPE_COLS;
+    const float period = scopeFreq > 0.0f ? (float)SCOPE_FS / scopeFreq : 0.0f;
+    // hace rato que no pasa por el nivel: o se ha hecho más lenta, o se ha parado (lo decide la medida)
+    const float since = scopeMeasSinceCross;
+    if(period == 0.0f || since > 2.0f * period) return since > screen && since > SCOPE_FS / 20 && scopeTime < SCOPE_TIME_COUNT - 1;
+    // tiempo: no cabe un periodo, hay más de 8, o corre sin disparo y ya cabría en la última base que lo tiene
+    if(period > 1.05f * screen && scopeTime < SCOPE_TIME_COUNT - 1) return true;
+    if(period * 8.0f < screen && scopeTime > 0) return true;
+    const float lastTriggered = (float)SCOPE_SPC[SCOPE_ROLL_FROM - 1] * SCOPE_COLS;
+    if(scopeTime >= SCOPE_ROLL_FROM && period < 0.8f * lastTriggered) return true;
+    // voltios: se sale por arriba o por abajo, o cabría de sobra en una escala menor
+    const float V = SCOPE_VOLTS[scopeVolt[scopeChannel]];
+    const float high = scopeVp, low = scopeVp - scopeVpp, offset = scopePos[scopeChannel] * 0.5f;
+    const bool centered = fabsf((high + low) * 0.5f + offset) < 0.5f;
+    if((high + offset > 4.0f * V || low + offset < -4.0f * V) && !(centered && scopeVolt[scopeChannel] == 3)) return true;
+    if(scopeVolt[scopeChannel] > 0 && scopeVpp < 2.2f * V) return true;
+    // disparo: el nivel ya no pasa por la onda
+    if(scopeTime < SCOPE_ROLL_FROM)
+    {
+        const float level = scopeTrig * 0.5f + scopeTrigFine;
+        if(level > high - 0.1f * scopeVpp || level < low + 0.1f * scopeVpp) return true;
+    }
+    return false;
+}
+
+// AUTO encendido: solo vuelve a medir si la señal lleva 0,5 s sin caber, para que no salte con cada nota
+FLASHMEM
+static void scopeFollowCheck(uint16_t n)
+{
+    if(scopeFollowN < 0) { scopeFollowN = min(scopeFollowN + n, (int32_t)0); return; }
+    if(!scopeMisfit()) { scopeFollowN = 0; return; }
+    scopeFollowN += n;
+    if(scopeFollowN >= SCOPE_FOLLOW_HOLD) scopeAutoMeasure(true);
 }
 
 // Al final de cada tanda de tomas: ¿hay ya bastante para ajustar?
@@ -411,9 +500,13 @@ FLASHMEM
 static void scopeAutoCheck()
 {
     const bool moving = scopeAutoHi > scopeAutoLo && scopeAutoHi - scopeAutoLo >= SCOPE_AUTO_MIN_RANGE;
-    if(moving && scopeFreq > 0.0f) scopeAutoApply((float)SCOPE_FS / scopeFreq);
+    // señal muy pequeña: puede ser el ruido entre dos pulsos lentos, se espera 2 s por si llega uno
+    if(moving && scopeAutoHi - scopeAutoLo < SCOPE_AUTO_SMALL && scopeAutoN < SCOPE_AUTO_DC) return;
+    // los niveles de la medida tienen que ser los de la señal entera, no los de antes de un salto
+    const bool levelsOk = (scopeMeasHigh - scopeMeasLow) * 4 >= scopeAutoHi - scopeAutoLo;
+    if(moving && levelsOk && scopeFreq > 0.0f) scopeAutoApply((float)SCOPE_FS / scopeFreq);
     // señales lentas (más de 1 s por periodo): basta con un periodo
-    else if(moving && scopeMeasCrossings >= 2 && scopeMeasLastCross - scopeMeasFirst >= SCOPE_FS)
+    else if(moving && levelsOk && scopeMeasCrossings >= 2 && scopeMeasLastCross - scopeMeasFirst >= SCOPE_FS)
         scopeAutoApply((scopeMeasLastCross - scopeMeasFirst) / (scopeMeasCrossings - 1));
     else if(!moving && scopeAutoN >= SCOPE_AUTO_DC) scopeAutoApply(0);
     else if(scopeAutoN >= SCOPE_AUTO_MAX) scopeAutoApply(0);
@@ -513,6 +606,7 @@ static void scopeProcess()
     }
     scopeRawCount = 0;
     if(scopeAuto) scopeAutoCheck();
+    else if(scopeFollow) scopeFollowCheck(n);
 }
 
 // ─── Arranque, parada y mandos ──────────────────────────────────────────────
@@ -538,7 +632,7 @@ void setScope(bool enabled)
         }
         if(missing) printMsg("Not enough memory", false);
         scopeHold = false;
-        scopeAuto = false;
+        scopeAutoOff();
         scopeReset();
         scopeActive = true;
     }
@@ -579,7 +673,7 @@ FLASHMEM
 void scopeTurn(uint8_t knob, int8_t amount)
 {
     const uint8_t ch = scopeChannel;
-    scopeAuto = false; // girar cualquier mando cancela AUTO
+    scopeAutoOff(); // girar cualquier mando apaga AUTO: manda lo que se ponga a mano
     switch(knob)
     {
         case 0: // TIME/DIV: se empieza de cero
@@ -635,24 +729,18 @@ void scopeTurn(uint8_t knob, int8_t amount)
 FLASHMEM
 static void scopeStartAuto()
 {
-    if(scopeAuto) { scopeAuto = false; return; }
+    if(scopeFollow) { scopeAutoOff(); return; }
     if(!scopeOn[scopeChannel]) scopeSetOn(scopeChannel, true);
     if(!scopeOn[scopeChannel]) return; // sin memoria: ya ha salido el aviso
     if(scopeHold) scopeClick(0);
-    scopeRawCount = 0;
-    scopeRawGap = false;
-    scopeMeasureReset();
-    scopeFreq = 0;
-    scopeAutoN = 0;
-    scopeAutoLo = 0xFFFF;
-    scopeAutoHi = 0;
-    scopeAuto = true;
+    scopeFollow = true;
+    scopeAutoMeasure(false);
 }
 
 FLASHMEM
 void scopeClick(uint8_t knob)
 {
-    if(knob != 2) scopeAuto = false; // HOLD, encender o apagar un canal...: cancela AUTO
+    if(knob == 1 || knob == 3) scopeAutoOff(); // cambian lo que ajusta AUTO; con HOLD sigue encendido, en pausa
     switch(knob)
     {
         case 2: scopeStartAuto(); break;
@@ -660,6 +748,7 @@ void scopeClick(uint8_t knob)
             scopeHold = !scopeHold;
             scopeRawCount = 0;
             scopeRawGap = false;
+            if(scopeFollow && !scopeHold) scopeAutoMeasure(!scopeAuto || scopeRemeasure); // lo de antes de la pausa no vale
             if(!scopeHold && scopeTime < SCOPE_ROLL_FROM) scopeRestartSweep();
             break;
         case 1: // enciende o apaga el canal elegido
@@ -863,11 +952,11 @@ void drawScope()
         tft.setCursor(80, SCOPE_GY + 7, true);
         tft.print("HOLD");
     }
-    // AUTO junto a su encoder, abajo a la izquierda del tubo; mientras mide, encendido
+    // AUTO junto a su encoder, abajo a la izquierda del tubo; encendido mientras sigue la señal
     {
         const int16_t w = tft.strPixelLen("AUTO") + 6;
-        tft.fillRoundRect(3, SCOPE_GY + SCOPE_GH - 13, w, 11, 2, scopeAuto ? SCOPE_CH_COLOR(scopeChannel) : SCOPE_GRID);
-        tft.setTextColor(scopeAuto ? Black : SCOPE_TEXT);
+        tft.fillRoundRect(3, SCOPE_GY + SCOPE_GH - 13, w, 11, 2, scopeFollow ? SCOPE_CH_COLOR(scopeChannel) : SCOPE_GRID);
+        tft.setTextColor(scopeFollow ? Black : SCOPE_TEXT);
         tft.setCursor(6, SCOPE_GY + SCOPE_GH - 11);
         tft.print("AUTO");
     }

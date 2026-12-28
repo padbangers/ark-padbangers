@@ -4937,6 +4937,20 @@ void drawPlayModeArrowHead(int16_t x, int16_t y, bool right, uint16_t color)
     }
 }
 
+// Favorites: flecha de 11x7 tras el cursor de texto, a la altura de Arial_10
+FLASHMEM
+void drawFavArrow(bool right, uint16_t color)
+{
+    const int16_t x = tft.getCursorX() + 5, y = tft.getCursorY() + 1;
+    for(int8_t row = 0; row < 7; row++)
+    {
+        const int16_t w = 4 - abs(row - 3);
+        tft.drawFastHLine(right ? x + 7 : x + 4 - w, y + row, w, color);
+    }
+    tft.drawFastHLine(right ? x : x + 4, y + 3, 7, color);
+    tft.setCursor(x + 11, tft.getCursorY());
+}
+
 // Modo de reproducción como icono de 9 de alto (el dado, 12): flecha adelante, atrás o doble, dado para aleatorio,
 // y signo de repetición musical detrás para los modos REP. Máximo 22 de ancho.
 FLASHMEM
@@ -5756,6 +5770,9 @@ void displayMenu(MenuSystem& menu_)
                     tft.setCursor(lineIconX - 3, tft.getCursorY()); // drawMenuLineIcon deja 3 de aire antes del icono
                     drawMenuLineIcon(lineKind, itemColor);
                 }
+
+                // Favorites: "E1" y la flecha del sentido de giro
+                if(MenuId >= FAV_FIRST && MenuId <= FAV_LAST) drawFavArrow((MenuId - FAV_FIRST) & 1, itemColor);
 
                 tft.setTextColor(offForMaster ? DarkGrey : Green);
                 // en UI Theme, la opcion con negrita se escribe en negrita

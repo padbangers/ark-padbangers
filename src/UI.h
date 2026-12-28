@@ -5342,28 +5342,24 @@ static void menuEnter()
     setMenu(DUMB_MENU);
 }
 
-// ---- Padbangers Shortcuts: long press on mode buttons, SHIFT + core encoders ------------------------------------
+// ---- Padbangers Shortcuts: long press on mode buttons, SHIFT + turning core encoders ----------------------------
 // Holding MIXER, PROJECT, TRACK or DEVICE for SHORTCUT_HOLD ms opens a page that otherwise takes several steps.
 // The short press still acts at once, as before; the shortcut follows if the button is still held.
 // It only counts if nothing else was held when the button went down, and any other input while holding cancels it
 // (processUI).
-// GLOBAL CONFIG > Favorites gives each core encoder two pages: SHIFT + click and SHIFT + long press (favPages,
-// MenuSystem.h). An encoder with both slots OFF does what it always did. With a long press assigned, the short one
-// waits for the release: until then it is not known which one it is.
+// GLOBAL CONFIG > Favorites gives each core encoder two pages: SHIFT + turn left and SHIFT + turn right (favPages,
+// MenuSystem.h). The official firmware does not use SHIFT when these encoders turn. SHIFT + click is NOT touched
+// (it clears plocks and resets macros). A direction set to OFF turns as always.
 // The hold is checked in readUserInputs(), so nothing new runs in the loop. Timing comes from buttonTimer[].
 const uint32_t SHORTCUT_HOLD = 500;          // ms
-const uint8_t SHORTCUT_SHIFT = 0x80;         // flag in shortcutHold: a core encoder pressed with SHIFT (Favorites)
-uint8_t shortcutHold = 0;                    // button id waiting for its long press (| SHORTCUT_SHIFT), 0 = none
-static bool favBypass = false;               // favRelease() is replaying the original SHIFT + click
-
-void processUI(uint8_t buttonId, int8_t val, bool isEncoder);
+uint8_t shortcutHold = 0;                    // button id waiting for its long press, 0 = none
 
 FLASHMEM
-static bool shortcutOthersHeld(uint8_t id, bool allowShift)
+static bool shortcutOthersHeld(uint8_t id)
 {
     for(uint8_t i = 0; i <= MAX_BUTTONS; i++)
     {
-        if(i == id || (allowShift && i == BUTT_SHIFT)) continue;
+        if(i == id) continue;
         if(buttonRef[i]) return true;
     }
     return false;
@@ -5381,7 +5377,7 @@ static void shortcutArm(uint8_t id, bool state, bool isEncoder)
         case BUTT_PROJECT:
         case BUTT_TRACK:
         case BUTT_DEVICE:
-            if(!shortcutOthersHeld(id, false)) shortcutHold = id;
+            if(!shortcutOthersHeld(id)) shortcutHold = id;
             break;
     }
 }
@@ -5474,18 +5470,17 @@ static void favOpen(uint8_t index)
 }
 
 static inline bool favEncoder(uint8_t id) { return id >= ENC_CORE_4 && id <= ENC_SELECT; }
-// first slot of a core encoder: 1 = top left, 2 = top right, 3 = bottom left, 4 = bottom right (the ids go down)
-static inline uint8_t favSlot(uint8_t id) { return (ENC_SELECT - id) * 2; }
 
-// from processUI(): SHIFT + click on a core encoder. true if Favorites takes it
+// from processUI(): a core encoder turned with SHIFT held and nothing else (not even the encoder itself).
+// true if Favorites takes it. Encoder 1 = top left, 2 = top right, 3 = bottom left, 4 = bottom right (the ids go down)
 FLASHMEM
-static bool favClick(uint8_t id)
+static bool favTurn(uint8_t id, int8_t val)
 {
-    if(favBypass || !buttonRef[BUTT_SHIFT] || shortcutOthersHeld(id, true)) return false;
-    const uint8_t shortPage = favValid(favSlot(id)), longPage = favValid(favSlot(id) + 1);
-    if(longPage != 0) shortcutHold = id | SHORTCUT_SHIFT;
-    else if(shortPage != 0) favOpen(shortPage);
-    else return false;
+    if(!buttonRef[BUTT_SHIFT] || shortcutOthersHeld(BUTT_SHIFT)) return false;
+    const uint8_t page = favValid((ENC_SELECT - id) * 2 + (val > 0 ? 1 : 0));
+    if(page == 0) return false;
+    // accelerated = one more click of the same quick turn: the page is already open
+    if(val == 1 || val == -1) favOpen(page);
     return true;
 }
 
@@ -5494,39 +5489,16 @@ static bool shortcutDialogOpen()
     return messageOn == YES_NO_MESSAGE || messageOn == BACKUP_MESSAGE || messageOn == ALERT_MESSAGE;
 }
 
-// noinline (here and below): keeps this UI code in flash (otherwise it is inlined into readUserInputs, in ITCM)
-// SHIFT + core encoder released before its long press: the short one, or the original click if that slot is OFF
-FLASHMEM __attribute__((noinline))
-static void favRelease(uint8_t id)
-{
-    shortcutHold = 0;
-    if(shortcutDialogOpen()) return;
-    displayNeedsUpdate = true;   // before opening: a message shown on the way turns it off, as in processUI()
-    controlNeedsUpdate = true;
-    const uint8_t shortPage = favValid(favSlot(id));
-    if(shortPage != 0) favOpen(shortPage);
-    else
-    {
-        const bool shift = buttonRef[BUTT_SHIFT], enc = buttonRef[id];
-        buttonRef[BUTT_SHIFT] = buttonRef[id] = true;   // as they were when it went down
-        favBypass = true;
-        processUI(id, 1, false);
-        favBypass = false;
-        buttonRef[BUTT_SHIFT] = shift;
-        buttonRef[id] = enc;
-    }
-}
-
+// noinline: keeps this UI code in flash (otherwise it is inlined into readUserInputs, in ITCM)
 FLASHMEM __attribute__((noinline))
 static void shortcutFire()
 {
     const uint8_t hold = shortcutHold;
     shortcutHold = 0;
     if(shortcutDialogOpen()) return;
-    displayNeedsUpdate = true;   // see favRelease()
+    displayNeedsUpdate = true;   // before opening: a message shown on the way turns it off, as in processUI()
     controlNeedsUpdate = true;
-    if(hold & SHORTCUT_SHIFT) favOpen(favValid(favSlot(hold & ~SHORTCUT_SHIFT) + 1));
-    else switch(hold)
+    switch(hold)
     {
         case BUTT_MIXER:
             shortcutCompressor();
@@ -5546,13 +5518,8 @@ static void shortcutFire()
 // from readUserInputs(), for the core button it reads in this pass (state unchanged since the last change)
 static inline void shortcutCheck(uint8_t id, bool held)
 {
-    if(shortcutHold == 0 || id != (shortcutHold & ~SHORTCUT_SHIFT)) return;
-    // SHIFT comes from the controller, and its release does not reach processUI: check it here
-    if(shortcutHold & SHORTCUT_SHIFT)
-    {
-        if(!held || !buttonRef[BUTT_SHIFT]) { favRelease(id); return; }
-    }
-    else if(!held) { shortcutHold = 0; return; }
+    if(shortcutHold == 0 || id != shortcutHold) return;
+    if(!held) { shortcutHold = 0; return; }
     if(buttonTimer[id] >= SHORTCUT_HOLD) shortcutFire();
 }
 // ---- end Padbangers Shortcuts ----------------------------------------------------------------------------------
@@ -5627,8 +5594,8 @@ void processUI(uint8_t buttonId, int8_t val, bool isEncoder = false)
 
         selPart = prj.actPart;
 
-        // Padbangers Favorites: SHIFT + click on a core encoder, before any screen uses it
-        if(!isEncoder && state && favEncoder(buttonId) && favClick(buttonId)) return;
+        // Padbangers Favorites: SHIFT + turning a core encoder, before any screen uses it
+        if(isEncoder && favEncoder(buttonId) && favTurn(buttonId, val)) return;
 
         // ALL TRACKS: los cuatro encoders del core recorren los tracks, como PREV y NEXT (del 16 al master y al 1)
         if(isEncoder && specialUi == true && selMenu == ALL_TRACKS_VIEW

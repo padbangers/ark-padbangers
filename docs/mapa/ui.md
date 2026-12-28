@@ -73,20 +73,21 @@ Toda entrada acaba en `processUI(buttonId, val, isEncoder)` (`UI.h`). Según el 
 
 ## Padbangers Shortcuts y Favorites (fork padbangers/ark-padbangers)
 
-Pulsación larga (`SHORTCUT_HOLD`, 500 ms) en MIXER, PROJECT, TRACK y DEVICE, y SHIFT + click / pulsación larga en
+Pulsación larga (`SHORTCUT_HOLD`, 500 ms) en MIXER, PROJECT, TRACK y DEVICE, y SHIFT + giro (izquierda / derecha) de
 los cuatro encoders del core (GLOBAL CONFIG > Favorites). Bloque "Padbangers Shortcuts" en `UI.h`:
 - `shortcutArm` (al principio de `processUI`): cualquier entrada anula la espera; un botón de modo pulsado sin otro
   botón mantenido la arma en `shortcutHold`.
 - `shortcutCheck` (en `readUserInputs`): pasado
-  `SHORTCUT_HOLD` según `buttonTimer[]`, `shortcutFire`. La suelta de SHIFT no llega a `processUI`: se mira aquí.
+  `SHORTCUT_HOLD` según `buttonTimer[]`, `shortcutFire`.
 - `shortcutFire`: MIXER → compresor (master, `DEVICE_MENU`); PROJECT → Routing; TRACK → `TRACK_CONFIG_MENU`;
   DEVICE → `DEVICE_SETTINGS`.
 - **Favorites**: `favPages` (`MenuSystem.h`) es la lista de páginas. En la EEPROM va la posición en esa tabla: las
-  páginas nuevas, **solo al final**, y nunca mover ni quitar una. `favPage[8]` (encoder 1 corta, 1 larga, 2 corta...)
+  páginas nuevas, **solo al final**, y nunca mover ni quitar una. `favPage[8]` (encoder 1 izquierda, 1 derecha, 2 izquierda...)
   se guarda en `FAVORITES_ADDRESS` (256), fuera del bloque; un valor fuera de rango es OFF (`favValid`).
-- `favClick` (en `processUI`, antes de las pantallas): con los dos huecos en OFF el click hace lo de siempre (en los de la
-  derecha, borrar plocks). Con pulsación larga asignada, la corta espera a la suelta (`favRelease`); si la corta está
-  en OFF, repite entonces el click original (`favBypass`).
+- `favTurn` (en `processUI`, antes de las pantallas): SHIFT + giro sin ningún otro botón (tampoco el del encoder). Un paso
+  abre la página; los pasos acelerados (`val` distinto de ±1) son el mismo giro y no hacen nada. Un sentido en OFF gira
+  como siempre. **SHIFT + click no se toca** (borra plocks, repone macros). El firmware oficial no mira SHIFT en estos giros.
+- La flecha de cada línea la pinta `drawFavArrow` (`tft.h`).
 - Salir de Favorites guarda, como salir de GLOBAL CONFIG (`isOptionsList`).
 
 ## Trampas

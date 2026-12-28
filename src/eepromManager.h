@@ -75,7 +75,7 @@ uint8_t  cpuMode = 1;
 uint8_t  uiTheme = 0;
 bool     uiBold = true;  // textos en negrita; el bit 7 del byte del tema a 1 = sin negrita (a 0, negrita: así un byte sin ese bit da negrita). Por defecto, Classic en negrita
 bool     euclDefaultMask = true;  // GLOBAL CONFIG > Euclidean: modo del euclidiano en los proyectos nuevos (prj.fv bit 6)
-// Padbangers Favorites: page of each slot (index in favPages, 0 = OFF): encoder 1 short, 1 long, 2 short... 4 long
+// Padbangers Favorites: page of each slot (index in favPages, 0 = OFF): encoder 1 left, 1 right, 2 left... 4 right
 const uint8_t FAV_SLOTS = 8;
 uint8_t favPage[FAV_SLOTS] = {};
 uint8_t reverbType = 1;

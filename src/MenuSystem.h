@@ -273,7 +273,7 @@ PROGMEM static const MenuLineDef deviceConfigLines[] = {
 };
 const uint8_t DEVICE_CONFIG_LINES = sizeof(deviceConfigLines) / sizeof(deviceConfigLines[0]);
 
-// Padbangers Favorites: the pages that SHIFT + click / long press of a core encoder can open (favOpen in UI.h).
+// Padbangers Favorites: the pages that SHIFT + turning a core encoder can open (favOpen in UI.h).
 // The EEPROM stores the position in this table: add new pages only at the end, never move or remove one.
 enum FavKind : uint8_t {
   FAV_MENU,   // setMenu(id): a list or a page with one parameter per encoder
@@ -536,7 +536,7 @@ void printCpu()
 
   tft.print("Firmware Version ");
   tft.print(firmwareVersion / 100.0f);
-  tft.println(" PB2");   // Padbangers Shortcuts
+  tft.println(" PB3");   // Padbangers Shortcuts
 
   float cpu = AudioProcessorUsage();
   if(cpu > 85.0f) tft.setTextColor(Red);
@@ -627,8 +627,8 @@ void initMenu()
   menuOptions->addChild(menuFavorites);
   for(uint8_t i = 0; i < FAV_SLOTS; i++)
   {
-    char title[MAX_TITLE_LENGTH];   // short: the longest page name has to fit next to it
-    snprintf(title, sizeof(title), "E%d %s", i / 2 + 1, (i & 1) ? "Long" : "Short");
+    char title[MAX_TITLE_LENGTH];   // displayMenu adds the arrow: left (even slots) or right
+    snprintf(title, sizeof(title), "E%d", i / 2 + 1);
     menuFavorites->addChild(new MenuItem(title, FAV_FIRST + i));
   }
   

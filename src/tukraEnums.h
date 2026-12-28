@@ -454,8 +454,8 @@ enum mainMenuID
     SCOPE_MENU,
     ROUTING_MATRIX, // matriz de ruteo: sustituye a Gate Out, Device Out y Mixer Mode
     ALL_TRACKS_VIEW, // segunda página de TRACK: matriz de LEDs con las notas de los 16 tracks
-    FAVORITES_MENU,  // Padbangers: GLOBAL CONFIG > Favorites (SHIFT + click / long press of the core encoders)
-        FAV_FIRST,   // encoder 1 short, encoder 1 long, encoder 2 short... encoder 4 long
+    FAVORITES_MENU,  // Padbangers: GLOBAL CONFIG > Favorites (SHIFT + turning the core encoders)
+        FAV_FIRST,   // encoder 1 left, encoder 1 right, encoder 2 left... encoder 4 right
         FAV_LAST = FAV_FIRST + 7,
 
     DUMB_MENU = 255

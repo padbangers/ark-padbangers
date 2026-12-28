@@ -15,16 +15,41 @@ supported by them.
 - A short press acts at once, exactly as before. The shortcut follows if the button is still held after 0.5 s.
 - It only counts when no other button is held. Any other button or encoder event while holding cancels it, so
   combinations such as CONFIG + TRACK stay as they were.
-- **Favorites** (GLOBAL CONFIG › Favorites): each of the four encoders below the screen (E1 top left, E2 top right,
-  E3 bottom left, E4 bottom right) can open two pages: *Short* = SHIFT + click, *Long* = SHIFT + hold for 0.5 s.
-  Turn the encoder to choose a page, or OFF. Saved in the ARK (not in the project) when you leave the list.
-  While an encoder has a favorite, SHIFT + click on it no longer clears parameter locks or resets a macro.
-- **AUTO in the SCOPE**: press the bottom left encoder. It sets time, volts, offset and trigger for the selected channel.
-  Turning any encoder cancels it.
-- GLOBAL CONFIG › System Info shows **Firmware Version 1.10 PB2**. The version stored in the EEPROM and in presets
+- **Favorites** and **AUTO in the oscilloscope**: see below.
+- GLOBAL CONFIG › System Info shows **Firmware Version 1.10 PB3**. The version stored in the EEPROM and in presets
   stays 1.10, so projects and presets behave as with the official firmware.
 
-**Install:** download `ARK_padbangers-shortcuts_1.10-pb2.hex` from the
+### Favorites
+
+GLOBAL CONFIG › Favorites (last line) gives each of the four encoders below the screen two pages:
+**SHIFT + turn left** and **SHIFT + turn right**, one click. E1 is top left, E2 top right, E3 bottom left, E4 bottom right.
+
+1. Open GLOBAL CONFIG › Favorites and select a line, for example *E1 →*.
+2. Turn a right-hand encoder to choose one of 52 pages, or OFF. Press it while turning for steps of 10.
+3. Leave the list: the choice is saved in the ARK, not in the project.
+
+SHIFT + click on the encoders stays as in the official firmware (it clears parameter locks and resets macros). A
+direction set to OFF turns as always. The four encoders of the control panel are not affected.
+
+### Oscilloscope: AUTO
+
+AUTO adjusts the oscilloscope to the signal and follows it (CONFIG › UTILITIES › Scope). It is off when you open the scope.
+
+1. Choose the input A to F with the top right encoder.
+2. Press the **bottom left encoder**: *AUTO* lights up.
+3. Time, volts, offset and trigger are set: the wave is centered, fills most of the height and stands still, with one or
+   more whole periods on the screen.
+
+- **It follows the signal.** AUTO adjusts again when the signal has not fitted for about half a second: no whole period
+  on the screen or more than eight, cut off at the top or bottom, much too small, or off the trigger level. Single notes
+  and short changes do not make it jump. If the signal stops, the settings stay.
+- **To turn it off**, press the encoder again or turn any encoder. Your own setting then stays. HOLD only pauses AUTO.
+- If the channel is off, AUTO turns it on.
+- Below about 5 Hz the picture scrolls: from 40 ms/div the scope runs without a trigger, as in the official firmware.
+- Slow signals take longer, up to 10 seconds. Signals below about 0.24 V take at least 2 seconds and are not followed. A
+  fixed voltage is recognized after 2 seconds and shown relative to 0 V. Very rare, short pulses may not be recognized.
+
+**Install:** download `ARK_padbangers-shortcuts_1.10-pb3.hex` from the
 [Releases](https://github.com/padbangers/ark-padbangers/releases) and load it with
 [Teensy Loader](https://www.pjrc.com/teensy/loader.html), as described under *Installing the firmware* below.
 To go back, install the official firmware with the web updater
