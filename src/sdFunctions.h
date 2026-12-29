@@ -192,7 +192,7 @@ FLASHMEM void checkProjectIntegrity(uint8_t storedVersion)
       // bucle de device param
       for(int p = 0; p < 8; p++)
       {
-        max_value = deviceMaxVar[chan[t].device][p];
+        max_value = deviceMaxVar[deviceRow(chan[t].device)][p];
         for(int s = 0; s < MAX_SCENES; s++)
         {
           if(chan[t].scn[s].deviceParams[p] > max_value)
@@ -231,7 +231,7 @@ FLASHMEM void checkProjectIntegrity(uint8_t storedVersion)
           const uint8_t param = pat[p].trk[t].paramId[l];
           if(param >= DEV_1_PARAM && param <= DEV_8_PARAM)
           {
-            max_value = deviceMaxVar[chan[t].device][param - DEV_1_PARAM];
+            max_value = deviceMaxVar[deviceRow(chan[t].device)][param - DEV_1_PARAM];
           }
           else if(param >= DEV_FX_1_PARAM && param <= DEV_FX_4_PARAM && chan[t].devFx != NO_DEVICE)
           {
@@ -253,12 +253,14 @@ FLASHMEM void checkProjectIntegrity(uint8_t storedVersion)
         }
       }
 
-      if(chan[t].device == SAMPLE_PLAYER_MELODIC || chan[t].device == SLICER || chan[t].device == GRANULAR_SYNTH || chan[t].device == POLY_GRAINS)
+      if(chan[t].device == SAMPLE_PLAYER_MELODIC || chan[t].device == SLICER || chan[t].device == GRANULAR_SYNTH || chan[t].device == POLY_GRAINS
+        || chan[t].device == LOOP_PLAYER)
       {
           for(int i = 0; i < 16; i++)
           {
               // rectificar samples fuera del rango:
               uint16_t id = chan[t].samples[i];
+              if(id == EMPTY_SAMPLE) continue;
               uint8_t bank = id >> 7;
               uint8_t sample = id & 0x7F;
               

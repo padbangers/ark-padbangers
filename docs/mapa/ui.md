@@ -90,6 +90,23 @@ los cuatro encoders del core (GLOBAL CONFIG > Favorites). Bloque "Padbangers Sho
 - La flecha de cada línea la pinta `drawFavArrow` (`tft.h`).
 - Salir de Favorites guarda, como salir de GLOBAL CONFIG (`isOptionsList`).
 
+## Navegador de samples (fork padbangers/ark-padbangers)
+
+SELECT SAMPLE (`SAMPLES_ON_MICROSD_2`). Bloque "Navegador de samples" en `UI.h`; pintado, `printSampleSelect` (`tft.h`).
+Una sola lista con dos entradas; **sin SELECT se maneja como en el firmware oficial**.
+- Entradas: SAMPLE POOL > slot, como siempre, o SELECT + click en el encoder 1 en DEVICE con un sampler (`canOpenBrowser`:
+  Sampler, Slicer, Granular, PolyGrains, LOOP y SD Sampler). Esta se abre **al soltar** el encoder (`browserClick`, desde
+  `readUserInputs`) y solo si no se ha tocado nada más: SELECT + girar pulsado sigue cambiando todos los steps.
+  `browserFromDevice` dice por dónde se entró y adónde se vuelve; `setMenu` lo borra, con las marcas, al salir de la lista.
+- `browserMark`: con SELECT, girar el encoder 1 marca un rango y un click marca o desmarca uno. `browserWait`: recién abierta
+  con SELECT, no marca hasta que se suelte.
+- Marcas: `markedSamples` / `markedCount` (`seqData.h`), 16 como mucho, en orden, también de varios bancos.
+- `browserLoad`: sin marcas, el sample del cursor al slot actual. Con marcas, desde DEVICE a los slots libres y desde SAMPLE
+  POOL a partir del slot elegido (después del 16, el 1). Si hay que pisar slots, "Overwrite slots?"; con el SÍ se escribe
+  desde el slot actual. Si no cabe en la PSRAM, el slot conserva su sample y los que faltan siguen marcados. El SD Sampler no
+  tiene slots: cambia SAMPLE y BANK.
+- Probado en el emulador contra la 1.10-pb3 (mismas entradas, misma pantalla). **Sin probar en el Ark.**
+
 ## Trampas
 
 - **`selMenu` es `uint8_t`**: los ids de menú tienen que quedar por debajo de `DUMB_MENU` (255). Hay un `static_assert` que lo comprueba.

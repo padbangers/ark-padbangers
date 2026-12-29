@@ -35,6 +35,10 @@ Medido por SysEx el 2026-11-22 con `scripts/measure_cost.py` (firmware con `TEST
 | ANALOG_SNARE_PLAITS | 9,75 | +0,8 |
 | TOM2 | 9,51 | +0,6 |
 
+TEXTURE (device propio, 250): **sin medir**. Medir cada modo; en el ordenador, RESO y CLUSTER cuestan alrededor del doble que los demás. Código en ITCM: +5,7 KB.
+
+LOOP (device propio, 249): **sin medir**. Estimado por ciclos: REPITCH y BEATS como el Slicer, TONES del 10 al 15 % por pista. Medir TONES con una y dos pistas y mirar el pico. Código en ITCM: unos 5,9 KB; el resto, en flash.
+
 ## Devices CV y MIDI (sin audio)
 
 | Device | CPU % | Δ |

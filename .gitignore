@@ -93,3 +93,6 @@ src/todo.h
 
 # marca de public_export.py en la carpeta de la copia pública
 .ark-public
+
+# Claude skills: solo en local (ark-review ya esta en el repo y sigue versionado)
+.claude/skills/

@@ -135,7 +135,9 @@ void initChan(uint8_t t)
     chan[t].lfoRange = 0;
     chan[t].lfoReset = LFO_RESET_FREE;
 
-    memset(chan[t].samples, 0, sizeof(chan[t].samples));
+    // sample pool: el primer slot con el primer sample y los demás vacíos
+    chan[t].samples[0] = 0;
+    for(uint8_t i = 1; i < 16; i++) chan[t].samples[i] = EMPTY_SAMPLE;
 }
 
 FLASHMEM void initMasterTrack(uint8_t p)

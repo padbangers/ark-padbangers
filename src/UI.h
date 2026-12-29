@@ -1148,6 +1148,9 @@ static void refreshDeviceConfigItems(MenuItem* list, bool keepSelection)
     }
 }
 
+// navegador de samples: abierto desde el device con SELECT + click (si no, la lista SELECT SAMPLE de siempre)
+static bool browserFromDevice = false;
+
 // GLOBAL CONFIG y su lista Favorites: al salir de ellas se guardan las opciones en la EEPROM
 static inline bool isOptionsList(uint16_t id) { return id == OPTIONS || id == FAVORITES_MENU; }
 
@@ -1196,6 +1199,7 @@ void setMenu(uint8_t newMenu, bool callBack)
     }
     
     selMenu = keepAllTracks ? newMenu : getCurrentId(menu);  // y aqui tambien esta el tema...
+    if(selMenu != SAMPLES_ON_MICROSD_2) { browserFromDevice = false; markedCount = 0; } // fuera del navegador
     if(selMenu != DEVICE_ADD) routingForgetDevice(); // fuera de la lista de devices: la matriz ya no espera uno
     if(wasInWavetables && !(selMenu == WAVETABLE_LOAD && specialUi)) wt::menuExit();
     if(oldMenu_ != selMenu && !keepAllTracks)
@@ -1737,6 +1741,7 @@ void nameSave()
 
 // última línea del selector de samples (SAMPLE POOL > sample), para volver a ella; -1 = aún no has estado
 int16_t lastSampleSelect = -1;
+static int16_t rangeStart = -1;   // navegador de samples: primera línea del rango que se está eligiendo; -1 = ninguno
 
 // otro banco en el selector de samples: se empieza por su primer sample
 FLASHMEM
@@ -1745,7 +1750,246 @@ static void changeSampleBank(int8_t dir)
     selSampleBank += dir;
     uiSelect = 0;
     if(selMenu == SAMPLES_ON_MICROSD_2) lastSampleSelect = 0;
+    rangeStart = -1;
 }
+
+// ---- Navegador de samples (SELECT SAMPLE) ------------------------------------------------------------------
+// La lista de siempre (SAMPLE POOL > slot), con dos añadidos: en DEVICE, con un sampler, SELECT + click en el encoder 1
+// la abre directamente; y en ella SELECT marca varios samples: SELECT + girar el encoder 1, un rango; SELECT + click,
+// uno suelto. Sin SELECT todo es como en el firmware oficial. Un click carga lo marcado: desde SAMPLE POOL, a partir del
+// slot elegido; desde DEVICE, en los slots libres. Sin marcas, el sample del cursor en el slot actual.
+extern uint16_t keyStepRef;             // más abajo: teclas del grid con un step pulsado
+
+FLASHMEM
+static void browserClear()
+{
+    markedCount = 0;
+    rangeStart = -1;
+}
+
+FLASHMEM
+static uint8_t samplerSlotParam()
+{
+    return chan[selTrack].device == POLY_GRAINS ? (uint8_t)PolyGrains::param_::setSample : 0;
+}
+
+FLASHMEM
+static bool canOpenBrowser()
+{
+    if(!specialUi || selMenu != DEVICE_MENU || clusterMode || !buttonRef[BUTT_SELECT] || buttonRef[BUTT_SHIFT]) return false;
+    if(masterSelect || keyStepRef != 0 || !(deviceInfo[selTrack] & IS_DEVICE)) return false;
+    return chan[selTrack].device == SAMPLE_PLAYER || trackSamplePool(selTrack) != nullptr;
+}
+
+// SELECT + click en el encoder 1, en DEVICE. Se abre al soltar el encoder y solo si no se ha tocado nada más: así,
+// SELECT + girarlo pulsado sigue cambiando el parámetro en todos los steps
+static bool browserClick = false;
+static bool browserWait = false;   // abierto con SELECT pulsado: no marca hasta que se suelte
+
+FLASHMEM __attribute__((noinline))
+static void openSampleBrowser()
+{
+    browserClick = false;
+    if(selMenu != DEVICE_MENU || !specialUi || masterSelect || messageOn == YES_NO_MESSAGE || messageOn == BACKUP_MESSAGE
+        || messageOn == ALERT_MESSAGE) return;
+    const bool sdSampler = chan[selTrack].device == SAMPLE_PLAYER;
+    displayNeedsUpdate = true;
+    controlNeedsUpdate = true;
+    browserWait = buttonRef[BUTT_SELECT];
+    apply2All = false;   // SELECT sigue pulsado: lo que se gire ya no es para todos los steps
+    browserFromDevice = true;
+    browserClear();
+    if(sdSampler)
+    {
+        selSampleBank = min(trkScn[selTrack][samplePlayer::param_::setSampleBank], (uint8_t)(MAX_SAMPLE_BANKS - 1));
+        uiSelect = trkScn[selTrack][samplePlayer::param_::setSample];
+    }
+    else
+    {
+        selSlot = trkScn[selTrack][samplerSlotParam()] & 15;   // 16..31 = SYNC
+        if(trackPoolSlotLoaded(selTrack, selSlot))
+        {
+            selSampleBank = chan[selTrack].samples[selSlot] / 128;
+            uiSelect = chan[selTrack].samples[selSlot] % 128;
+        }
+        else uiSelect = max((int)lastSampleSelect, 0);
+    }
+    setMenu(SAMPLES_ON_MICROSD_2, true);
+}
+
+FLASHMEM
+static void browserExit()
+{
+    samPreview.stop();
+    browserClear();
+    setMenu(browserFromDevice ? DEVICE_MENU : SAMPLE_LOADER, true);
+}
+
+FLASHMEM
+static void stopTrackSampler()
+{
+    if(chan[selTrack].device == SAMPLE_PLAYER_MELODIC) static_cast<samplePlayerMelodic*>(waves[selTrack])->wave.stop();
+    else if(chan[selTrack].device == SLICER) static_cast<loopPlayer*>(waves[selTrack])->wave.stop();
+    else if(chan[selTrack].device == LOOP_PLAYER) static_cast<WarpLoop*>(waves[selTrack])->wave.stop();
+    else static_cast<samplePlayerGranular*>(waves[selTrack])->wave.stop();
+}
+
+// si no cabe en la memoria, el slot se queda con el sample que tenía
+FLASHMEM
+static bool loadPoolSlot(uint8_t slot, uint16_t id)
+{
+    SamplePoolManager* pool = trackSamplePool(selTrack);
+    const bool ok = pool->loadSample(slot, id);
+    if(ok) chan[selTrack].samples[slot] = id;
+    else pool->loadSample(slot, chan[selTrack].samples[slot]);
+    waves[selTrack]->setParam(SynthVoice::reload__, slot);
+    return ok;
+}
+
+// un parámetro del device en la escena actual
+FLASHMEM
+static void setSamplerParam(uint8_t param, uint8_t val)
+{
+    chan[selTrack].scn[selScene].deviceParams[param] = val;
+    updateScene(param, selTrack);
+    sendParam(selTrack, param, trkScn[selTrack][param]);
+}
+
+// overwrite: desde el slot actual, uno detrás de otro; si no, solo en los libres
+FLASHMEM
+static void loadMarkedSamples(bool overwrite)
+{
+    SamplePoolManager* pool = trackSamplePool(selTrack);
+    if(pool == nullptr) return;
+    samPreview.stop();
+    stopTrackSampler();
+    uint8_t done = 0, slot = overwrite ? selSlot : 0, firstSlot = selSlot;
+    while(done < markedCount)
+    {
+        if(!overwrite) while(slot < 16 && pool->isSlotLoaded(slot)) slot++;
+        if(slot > 15 && !overwrite) break;
+        slot &= 15;
+        if(!loadPoolSlot(slot, markedSamples[done])) break;
+        if(done == 0) firstSlot = slot;
+        done++;
+        slot++;
+    }
+    const uint8_t total = markedCount;
+    if(done > 0)
+    {
+        selSlot = firstSlot;
+        // desde DEVICE suena el primero que se ha cargado (se conserva SYNC, el bit 4); SAMPLE POOL no toca el parámetro
+        const uint8_t p = samplerSlotParam();
+        if(browserFromDevice) setSamplerParam(p, (chan[selTrack].scn[selScene].deviceParams[p] & 16) | firstSlot);
+    }
+    if(done == total) { browserExit(); return; }
+    // los que no han cabido siguen marcados
+    memmove(markedSamples, markedSamples + done, (total - done) * sizeof(markedSamples[0]));
+    markedCount = total - done;
+    rangeStart = -1;
+    char msg[32];
+    snprintf(msg, sizeof(msg), "Memory full: %d of %d loaded", done, total);
+    printMsg(msg, false);
+}
+
+FLASHMEM
+static void browserLoad()
+{
+    if(uiSelect >= maxWav[selSampleBank] && markedCount == 0) return;
+    lastSampleSelect = uiSelect;   // al volver desde SAMPLE POOL, en esta línea
+    if(browserFromDevice && chan[selTrack].device == SAMPLE_PLAYER && !masterSelect && (deviceInfo[selTrack] & IS_DEVICE))
+    {
+        // el SD SAMPLER no tiene slots. Primero el sample: el nombre del fichero lo compone el parámetro del banco
+        setSamplerParam(samplePlayer::param_::setSample, uiSelect);
+        setSamplerParam(samplePlayer::param_::setSampleBank, selSampleBank);
+        browserExit();
+        return;
+    }
+    SamplePoolManager* pool = (!masterSelect && (deviceInfo[selTrack] & IS_PSRAM_SAMPLER)) ? trackSamplePool(selTrack) : nullptr;
+    if(pool == nullptr)
+    {
+        if(browserFromDevice) printMsg("No sample player", false);
+        return;
+    }
+    if(browserFromDevice) selSlot = trkScn[selTrack][samplerSlotParam()] & 15;   // la pista puede haber cambiado
+    if(markedCount > 0)
+    {
+        // desde SAMPLE POOL, a partir del slot elegido; desde DEVICE, en los libres
+        uint8_t room = 0;
+        for(uint8_t i = 0; i < (browserFromDevice ? 16 : markedCount); i++) if(!pool->isSlotLoaded((selSlot + i) & 15)) room++;
+        if(markedCount > room) printMsg("Overwrite slots?", true);   // el SÍ, en processUI
+        else loadMarkedSamples(!browserFromDevice);
+        return;
+    }
+    samPreview.stop();
+    stopTrackSampler();
+    if(!loadPoolSlot(selSlot, selSampleBank * 128 + uiSelect)) { printMsg("Not enough memory", false); return; }
+    // el device lee el slot otra vez al recibir el parámetro
+    sendParam(selTrack, samplerSlotParam(), trkScn[selTrack][samplerSlotParam()]);
+    browserExit();
+}
+
+FLASHMEM
+static bool markSample(uint16_t id)
+{
+    if(markedIndex(id) >= 0) return true;
+    if(markedCount >= 16) { printMsg("16 samples max", false); return false; }
+    markedSamples[markedCount++] = id;
+    return true;
+}
+
+FLASHMEM
+static void unmarkSample(uint16_t id)
+{
+    const int8_t i = markedIndex(id);
+    if(i < 0) return;
+    markedCount--;
+    memmove(markedSamples + i, markedSamples + i + 1, (markedCount - i) * sizeof(markedSamples[0]));
+}
+
+// la lista con SELECT pulsado: el encoder 1 marca un rango desde el cursor (a la izquierda se encoge) y un click, un
+// sample suelto. false: nada que marcar, sigue como sin SELECT
+FLASHMEM
+static bool browserMark(uint8_t encoder, bool isEncoder, bool state, int8_t amount)
+{
+    if(!buttonRef[BUTT_SELECT] || buttonRef[BUTT_SHIFT] || browserWait || (isEncoder && encoder != ENC_SELECT)) return false;
+    if(masterSelect || !(deviceInfo[selTrack] & IS_PSRAM_SAMPLER) || trackSamplePool(selTrack) == nullptr) return false;
+    const int16_t count = maxWav[selSampleBank];
+    if(count == 0) return true;
+    const uint16_t bank = selSampleBank * 128;
+    uiSelect = constrain(uiSelect, 0, count - 1);
+    if(!isEncoder)
+    {
+        rangeStart = -1;
+        if(!state) return true;
+        if(markedIndex(bank + uiSelect) >= 0) unmarkSample(bank + uiSelect);
+        else markSample(bank + uiSelect);
+        return true;
+    }
+    for(uint8_t n = abs(amount); n > 0; n--)
+    {
+        if(amount > 0)
+        {
+            const int16_t line = rangeStart < 0 ? uiSelect : uiSelect + 1;
+            if(line >= count || !markSample(bank + line)) break;
+            if(rangeStart < 0) rangeStart = line;
+            uiSelect = line;
+        }
+        else
+        {
+            if(rangeStart < 0) break;
+            unmarkSample(bank + uiSelect);
+            if(uiSelect > rangeStart) uiSelect--;
+            else rangeStart = -1;
+        }
+    }
+    lastSampleSelect = uiSelect;
+    char previewPath[64];
+    snprintf(previewPath, sizeof(previewPath), "SAMPLES/%d/%s", selSampleBank + 1, audioTable[selSampleBank][uiSelect].fileName);
+    samPreview.playRaw(previewPath, audioTable[selSampleBank][uiSelect].channels);
+    return true;
+}
+// ---- fin del navegador de samples ----------------------------------------------------------------------------
 
 // accion de las listas de menus: no necesita velocidad, va en flash para dejar sitio en RAM1
 FLASHMEM
@@ -1836,7 +2080,7 @@ void listAction(uint8_t encNumber = 0)
             selPage = 0;
             chan[selTrack].device = deviceList[uiSelect];
             memset(chan[selTrack].devPresetName, 0, sizeof(chan[selTrack].devPresetName));
-            strcpy(chan[selTrack].devPresetName, deviceName[deviceList[uiSelect]]);
+            strcpy(chan[selTrack].devPresetName, deviceName[deviceRow(deviceList[uiSelect])]);
             
             deviceConstructor(selTrack, true, false);
             if((deviceInfo[selTrack] & ASSIGN_OUTPUT) && chan[selTrack].device == CV_RECORDER)
@@ -1912,84 +2156,7 @@ void listAction(uint8_t encNumber = 0)
             samPreview.playRaw(previewPath, audioTable[selSampleBank][uiSelect].channels);
             break;
         case SAMPLES_ON_MICROSD_2:
-        {
-            samPreview.stop();
-            lastSampleSelect = uiSelect; // al volver desde SAMPLE POOL, en esta línea
-            // IGUAL DE AQUI SE PUEDE QUITAR LA CARGA:::NO SE:::
-            // punteros SynthVoice* waves[MAX_TRACKS]
-            if(chan[selTrack].device == SAMPLE_PLAYER_MELODIC)
-            {
-                samplePlayerMelodic* sampler = static_cast<samplePlayerMelodic*>(waves[selTrack]);
-                if(sampler != nullptr)
-                {
-                    sampler->wave.stop();
-                    if(sampler->myPool.loadSample(selSlot, (selSampleBank * 128) + uiSelect))
-                    {
-                        chan[selTrack].samples[selSlot] = (selSampleBank * 128) + uiSelect;
-                        waves[selTrack]->setParam(SynthVoice::reload__, selSlot);
-                        setMenu(SAMPLE_LOADER, true);
-                    }
-                    else
-                    {
-                        waves[selTrack]->setParam(SynthVoice::reload__, selSlot);
-                        printMsg("Not enough memory", false);
-                    }
-                }
-                else
-                {
-                    printMsg("No sample player", false);
-                }
-            }
-            else
-            if(chan[selTrack].device == SLICER)
-            {
-                loopPlayer* sampler = static_cast<loopPlayer*>(waves[selTrack]);
-                if(sampler != nullptr)
-                {
-                    sampler->wave.stop();
-                    if(sampler->myPool.loadSample(selSlot, (selSampleBank * 128) + uiSelect))
-                    {
-                        chan[selTrack].samples[selSlot] = (selSampleBank * 128) + uiSelect;
-                        waves[selTrack]->setParam(SynthVoice::reload__, selSlot);
-                        setMenu(SAMPLE_LOADER, true);
-                    }
-                    else
-                    {
-                        waves[selTrack]->setParam(SynthVoice::reload__, selSlot);
-                        printMsg("Not enough memory", false);
-                    }
-                }
-                else
-                {
-                    printMsg("No sample player", false);
-                }
-            }
-            else
-            if(chan[selTrack].device == GRANULAR_SYNTH || chan[selTrack].device == POLY_GRAINS)
-            {
-                samplePlayerGranular* sampler = static_cast<samplePlayerGranular*>(waves[selTrack]);
-                if(sampler != nullptr)
-                {
-                    sampler->wave.stop();
-                    if(sampler->myPool.loadSample(selSlot, (selSampleBank * 128) + uiSelect))
-                    {
-                        chan[selTrack].samples[selSlot] = (selSampleBank * 128) + uiSelect;
-                        waves[selTrack]->setParam(SynthVoice::reload__, selSlot);
-                        setMenu(SAMPLE_LOADER, true);
-                    }
-                    else
-                    {
-                        waves[selTrack]->setParam(SynthVoice::reload__, selSlot);
-                        printMsg("Not enough memory", false);
-                    }
-                }
-                else
-                {
-                    printMsg("No sample player", false);
-                }
-            }
-
-        }
+            browserLoad();
             break;
         case SAMPLE_LOADER:
         {
@@ -1997,6 +2164,8 @@ void listAction(uint8_t encNumber = 0)
             if(masterSelect || !(deviceInfo[selTrack] & IS_PSRAM_SAMPLER))
                 break;
             selSlot = uiSelect;
+            browserFromDevice = false;
+            browserClear();
             // la lista vuelve a la última línea en la que estuviste (banco incluido); la primera vez, al sample del slot
             if(lastSampleSelect >= 0) uiSelect = lastSampleSelect;
             else if(trackPoolSlotLoaded(selTrack, selSlot))
@@ -5747,6 +5916,14 @@ void processUI(uint8_t buttonId, int8_t val, bool isEncoder = false)
             return;
         }
 
+        // navegador de samples: SELECT marca; SELECT + click en el encoder 1, en DEVICE, lo abre al soltar (readUserInputs)
+        if(isEncoder || state) browserClick = buttonId == ENC_SELECT && !isEncoder && canOpenBrowser();
+        if(favEncoder(buttonId) && specialUi && selMenu == SAMPLES_ON_MICROSD_2)
+        {
+            if(browserMark(buttonId, isEncoder, state, amount)) return;
+            if(isEncoder) rangeStart = -1;
+        }
+
         if(isListScreen())
         {
             if(buttonId == ENC_VALUE) buttonId = ENC_SELECT;
@@ -6002,7 +6179,7 @@ void processUI(uint8_t buttonId, int8_t val, bool isEncoder = false)
 
                                 if(selMenu == SAMPLES_ON_MICROSD_2 
                                     && uiSelect < maxWav[selSampleBank]
-                                    && (deviceInfo[selTrack] & IS_PSRAM_SAMPLER))
+                                    && ((deviceInfo[selTrack] & IS_PSRAM_SAMPLER) || browserFromDevice))
                                 {
                                     char previewPath[64];
                                     sprintf(previewPath, "SAMPLES/%d/%s", selSampleBank + 1, audioTable[selSampleBank][uiSelect].fileName);
@@ -7328,6 +7505,7 @@ void processUI(uint8_t buttonId, int8_t val, bool isEncoder = false)
                 {
                     apply2All = false;
                     apply2AllTracks = false;
+                    browserWait = false;
                 }
                 break;
             
@@ -7559,6 +7737,9 @@ void processUI(uint8_t buttonId, int8_t val, bool isEncoder = false)
                 break;
             case UPDATE_SAMPLES:
                 updateSamples();
+                break;
+            case SAMPLES_ON_MICROSD_2:   // "Overwrite slots?"
+                loadMarkedSamples(true);
                 break;
             case WAVETABLE_LOAD:   // "Load before leave?": se queda la tabla que suena y sale a donde iba
             {
@@ -7796,6 +7977,7 @@ void readUserInputs()
             {
                 processUI(buttonId, readState_);
             }
+            else if(browserClick && buttonId == ENC_SELECT) openSampleBrowser();   // SELECT + click (Padbangers)
             else shortcutCheck(buttonId, false);   // released: no long press (Padbangers Shortcuts)
         }
         else shortcutCheck(buttonId, readState_);  // still held: long press? (Padbangers Shortcuts)

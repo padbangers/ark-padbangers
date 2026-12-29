@@ -28,6 +28,8 @@ class SamplePoolManager {
 private:
     
     SampleSlot slots[16];
+    uint16_t vacant = 0;   // slots con EMPTY_SAMPLE (uno que no ha cabido en la memoria no cuenta)
+    uint8_t held = 255;    // el último slot con sample que se ha elegido; 255: ninguno todavía
 public:
     SamplePoolManager() {
         for(int i = 0; i < 16; i++) {
@@ -42,6 +44,8 @@ public:
     // API para la aplicación externa
     bool loadSample(uint8_t slotIndex, uint16_t sampleId) {
         if(slotIndex >= 16) return false;
+        bitWrite(vacant, slotIndex, sampleId == EMPTY_SAMPLE);
+        if(sampleId == EMPTY_SAMPLE) { clearSlot(slotIndex); return true; }
         
         uint8_t sampleNum = sampleId & 0x7F;
         uint8_t bankNum = sampleId >> 7;
@@ -146,6 +150,26 @@ public:
         // Serial.flush();
         #endif
         return result;
+    }
+    
+    // El slot que suena al elegir este: un slot vacío deja puesto el sample que había. Si no había
+    // (proyecto recién cargado), el del slot con sample más cercano por debajo
+    FLASHMEM uint8_t audibleSlot(uint8_t slotIndex) const {
+        slotIndex &= 15;
+        if(!bitRead(vacant, slotIndex)) return slotIndex;
+        if(held < 16 && slots[held].buffer != nullptr) return held;
+        for(uint8_t i = 1; i < 16; i++) {
+            const uint8_t s = (slotIndex - i) & 15;
+            if(slots[s].buffer != nullptr) return s;
+        }
+        return slotIndex;
+    }
+
+    // para el parámetro SAMPLE de los devices
+    uint8_t selectSlot(uint8_t slotIndex) {
+        slotIndex &= 15;
+        if(slots[slotIndex].buffer != nullptr) held = slotIndex;
+        return bitRead(vacant, slotIndex) ? audibleSlot(slotIndex) : slotIndex;
     }
     
     // API para el device

@@ -896,6 +896,16 @@ uint8_t selTrack;   // track
 uint8_t selPatt;    // patrón
 uint8_t selPart = 16;    // parte activa
 uint8_t selSampleBank;
+// slot sin sample en chan[].samples. El firmware oficial no lo conoce: lo trata como no válido y pone el sample 0
+constexpr uint16_t EMPTY_SAMPLE = 0xFFFF;
+// navegador de samples (SELECT SAMPLE): ids marcados para cargar, en el orden en que se marcaron
+uint16_t markedSamples[16];
+uint8_t markedCount = 0;
+FLASHMEM int8_t markedIndex(uint16_t id)
+{
+    for(uint8_t i = 0; i < markedCount; i++) if(markedSamples[i] == id) return i;
+    return -1;
+}
 uint8_t selParam;
 uint8_t selControlParam;
 uint8_t selModSource;

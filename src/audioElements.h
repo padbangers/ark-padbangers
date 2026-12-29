@@ -913,6 +913,12 @@ enum devices
     WAVETABLE,     
     POLY_GRAINS,    
     FM_SYNTH,      
+    // <- los devices oficiales nuevos, aquí
+
+    // Devices propios de este fork (Padbangers): numerados desde 250 hacia abajo (250, 249, 248...), para no
+    // chocar nunca con los oficiales. El número se guarda en los proyectos: no se cambia. Ver deviceRow()
+    TEXTURE_SYNTH = 250,
+    LOOP_PLAYER = 249,
 };
 
 PROGMEM const uint8_t deviceList[] = { // orden de la lista de devices! (agrupados por categoría, ver deviceMeta)
@@ -943,6 +949,7 @@ PROGMEM const uint8_t deviceList[] = { // orden de la lista de devices! (agrupad
     VOICE,
     WAVETABLE,
     FM_SYNTH,          
+    TEXTURE_SYNTH,
     CHORDS2,            
     PAD,
 
@@ -956,6 +963,7 @@ PROGMEM const uint8_t deviceList[] = { // orden de la lista de devices! (agrupad
     SLICER,
     GRANULAR_SYNTH,
     POLY_GRAINS,
+    LOOP_PLAYER,
 
     // OSCILLATORS
     RAW_OSCILLATOR,     
@@ -1011,6 +1019,7 @@ DeviceMeta deviceMeta(uint8_t dev)
         case VOICE:                 return {CAT_SYNTH, 0, 2, 0};                    //    180 B  +3,3
         case WAVETABLE:             return {CAT_SYNTH, 1, 3, 0};                    //  2.520 B  +11,9 (ladder, 25-nov)
         case FM_SYNTH:              return {CAT_SYNTH, 0, 2, IS_STEREO};            //    CPU estimada ~2 veces la mono (+1,1 LPG, 2026-12-04): sin medir
+        case TEXTURE_SYNTH:         return {CAT_SYNTH, 0, 1, 0};                    //    CPU estimada: sin medir
         case CHORDS2:               return {CAT_SYNTH, 2, 2, IS_CHORDS | IS_STEREO}; // 4.168 B  +4,7
         case PAD:                   return {CAT_SYNTH, 3, 3, IS_CHORDS | IS_STEREO}; // 14.296 B +8,6
         case PLUCK2:                return {CAT_PHYS, 2, 1, IS_STEREO};             //  5.964 B  +1,1
@@ -1021,6 +1030,8 @@ DeviceMeta deviceMeta(uint8_t dev)
         case SLICER:                return {CAT_SAMPLE, 2, 2, IS_STEREO};           //  6.344 B  +3,0
         case GRANULAR_SYNTH:        return {CAT_SAMPLE, 2, 2, IS_STEREO};           //  6.340 B  +5,0
         case POLY_GRAINS:           return {CAT_SAMPLE, 2, 3, IS_CHORDS | IS_STEREO}; // 6.348 B +9,7
+
+        case LOOP_PLAYER:           return {CAT_SAMPLE, 3, 3, IS_STEREO};           //  en TONES: 86 KB + 16 KB comunes; CPU estimada: sin medir
 
         case RAW_OSCILLATOR:        return {CAT_OSC, 1, 1, 0};                      //  2.376 B  +2,2
         case RAW_COMPLEX:           return {CAT_OSC, 1, 1, 0};                      //  2.516 B  +1,4
@@ -1064,9 +1075,28 @@ DeviceMeta fxMeta(uint8_t fx)
     }
 }
 
-const uint8_t MAX_DEVICES_2 = FM_SYNTH + 1; // tamaño de las tablas (el último del enum + 1)
+constexpr uint8_t OFFICIAL_DEVICES = FM_SYNTH + 1; // el último oficial del enum + 1
+constexpr uint8_t FIRST_OWN_DEVICE = 250;          // los propios van desde aquí hacia abajo
+constexpr uint8_t OWN_DEVICES = 2;
+const uint8_t MAX_DEVICES_2 = OFFICIAL_DEVICES + OWN_DEVICES; // tamaño de las tablas
+
+// Fila de un device en las tablas deviceName, deviceNameLowercase, deviceParamName y deviceMaxVar: los
+// oficiales, su número; los propios, detrás (250 la primera, 249 la siguiente...). Un número desconocido
+// (proyecto de otro firmware) da la de NO_DEVICE. Esas tablas se leen siempre con esta función.
+constexpr uint8_t deviceRow(uint8_t dev)
+{
+    return dev < OFFICIAL_DEVICES ? dev
+        : (dev <= FIRST_OWN_DEVICE && dev > FIRST_OWN_DEVICE - OWN_DEVICES) ? OFFICIAL_DEVICES + (FIRST_OWN_DEVICE - dev)
+        : NO_DEVICE;
+}
+static_assert(OFFICIAL_DEVICES <= FIRST_OWN_DEVICE - OWN_DEVICES + 1, "los devices oficiales han llegado a los propios");
+static_assert(deviceRow(FM_SYNTH) == FM_SYNTH && deviceRow(TEXTURE_SYNTH) == OFFICIAL_DEVICES
+    && deviceRow(LOOP_PLAYER) == OFFICIAL_DEVICES + 1
+    && deviceRow(OFFICIAL_DEVICES) == NO_DEVICE && deviceRow(FIRST_OWN_DEVICE - OWN_DEVICES) == NO_DEVICE
+    && deviceRow(255) == NO_DEVICE, "deviceRow");
 
 const uint8_t MAX_DEVICES = MAX_DEVICES_2 - 1;
+static_assert(sizeof(deviceList) == MAX_DEVICES + 1, "deviceList: falta o sobra un device"); // el último (META_DEVICE) no se enseña
 
 
 PROGMEM 
@@ -1106,6 +1136,8 @@ const char deviceName[MAX_DEVICES_2][14] ={
     "WAVETABLE",
     "POLYGRAINS",
     "FOMO",
+    "TEXTURE",      // propios: desde aquí, en el orden 250, 249...
+    "LOOP",
 };
 
 PROGMEM const char deviceNameLowercase[MAX_DEVICES_2][14] ={
@@ -1145,6 +1177,8 @@ PROGMEM const char deviceNameLowercase[MAX_DEVICES_2][14] ={
     "Wavetable",
     "PolyGrains",
     "FoMo",
+    "Texture",
+    "Loop",
 };
 
 PROGMEM const char deviceParamName[MAX_DEVICES_2][8][10] =
@@ -1220,6 +1254,10 @@ PROGMEM const char deviceParamName[MAX_DEVICES_2][8][10] =
     {"C.TYPE", "SAMPLE", "SIZE",  "DENSITY", "TEXTURE", "ENVELOPE", "POSITION", "SCATTER" },
     // FM_SYNTH
     {"RATIO", "MODE", "ST DETUN", "TIMBRE", "M.ATTACK", "M.DECAY", "ATTACK", "DECAY"},
+    // TEXTURE_SYNTH (250)
+    {"MODE", "X", "Y", "LP.BP.HP", "ATTACK", "DECAY", "CUTOFF", "RES"},
+    // LOOP_PLAYER (249)
+    {"SAMPLE", "WARP", "LENGTH", "PITCH", "START", "DECAY", "CUTOFF", "RES"},
 };
 
 PROGMEM const uint8_t deviceMaxVar[MAX_DEVICES_2][8] =
@@ -1330,6 +1368,12 @@ PROGMEM const uint8_t deviceMaxVar[MAX_DEVICES_2][8] =
 // FM_SYNTH
 // {"RATIO", "MODE", "ST DETUN", "TIMBRE", "M.ATTACK", "M.DECAY", "ATTACK", "DECAY"},
     {63,       63,        127,       127,      127,        127,       127,      127},
+// TEXTURE_SYNTH (250)
+// {"MODE", "X", "Y", "LP.BP.HP", "ATTACK", "DECAY", "CUTOFF", "RES"},
+    {TextureCore::MODES - 1, 127, 127, 126, 127, 127, 127, 127},
+// LOOP_PLAYER (249)
+// {"SAMPLE", "WARP", "LENGTH", "PITCH", "START", "DECAY", "CUTOFF", "RES"},
+    {15, LoopCore::MODES - 1, WarpLoop::LENGTHS - 1, 2 * WarpLoop::OCTAVE, WarpLoop::STARTS - 1, 127, 127, 127},
 };
 
 PROGMEM const char samplePlayerEndName[] = "END"; // START del SD SAMPLER en reverse
@@ -1342,12 +1386,12 @@ inline const char* devParamName(uint8_t track, uint8_t param)
     // SD SAMPLER en reverse: START marca dónde acaba (suena del final del sample a START)
     if (chan[track].device == SAMPLE_PLAYER && param == samplePlayer::setStart
         && trkScn[track][samplePlayer::setMode] >= samplePlayer::REVERSE) return samplePlayerEndName;
-    return deviceParamName[chan[track].device][param];
+    return deviceParamName[deviceRow(chan[track].device)][param];
 }
 
 inline uint8_t devMaxVar(uint8_t track, uint8_t param)
 {
-    return deviceMaxVar[chan[track].device][param];
+    return deviceMaxVar[deviceRow(chan[track].device)][param];
 }
 
 // máximo real de cualquier parámetro de modulación de una pista: device y fx según lo que tenga cargado,
@@ -1677,7 +1721,7 @@ void deviceConstructor(uint8_t track_, bool isNew, bool fxIsNew = false)
     #ifdef ARK_DEBUG
     char label[64];
     snprintf(label, sizeof(label), "CREATE %s %s", 
-    deviceName[chan[track_].device], 
+    deviceName[deviceRow(chan[track_].device)], 
     devFxName[chan[track_].devFx]);
     printMemoryStatus(label);
 
@@ -1834,6 +1878,9 @@ void deviceConstructor(uint8_t track_, bool isNew, bool fxIsNew = false)
         case FM_SYNTH:
             waves[track_] = new FmSynth;
             break;
+        case TEXTURE_SYNTH:
+            waves[track_] = new TextureSynth;
+            break;
         case WAVETABLE:
             waves[track_] = new WavetableSynth(chan[track_].mixOut);
             break;
@@ -1845,6 +1892,15 @@ void deviceConstructor(uint8_t track_, bool isNew, bool fxIsNew = false)
             }
             else
             waves[track_] = new PolyGrains;
+            break;
+        case LOOP_PLAYER:
+            if(maxWav[0] == 0)
+            {
+                chan[track_].device = NO_DEVICE;
+                printMsg("No samples available", false);
+            }
+            else
+            waves[track_] = new WarpLoop;
             break;
             
         
@@ -2083,6 +2139,14 @@ void deviceConstructor(uint8_t track_, bool isNew, bool fxIsNew = false)
         {
             waves[track_]->setParam(SynthVoice::param_::slideTime__, chan[track_].slideTime); 
 
+            // sampler nuevo con el mismo sample en los 16 slots (proyectos anteriores a los slots vacíos): solo el primero
+            if(isNew && (deviceInfo[track_] & IS_PSRAM_SAMPLER))
+            {
+                uint8_t same = 1;
+                while(same < 16 && chan[track_].samples[same] == chan[track_].samples[0]) same++;
+                if(same == 16) for(uint8_t i = 1; i < 16; i++) chan[track_].samples[i] = EMPTY_SAMPLE;
+            }
+
             if(chan[track_].device == SAMPLE_PLAYER_MELODIC)
             {
                 samplePlayerMelodic* sampler = static_cast<samplePlayerMelodic*>(waves[track_]);
@@ -2110,6 +2174,15 @@ void deviceConstructor(uint8_t track_, bool isNew, bool fxIsNew = false)
                 for(int i = 0; i < 16; i++)
                 {
                     granular->myPool.loadSample(i, chan[track_].samples[i]);
+                }
+            }
+            else if(chan[track_].device == LOOP_PLAYER)
+            {
+                WarpLoop* loop = static_cast<WarpLoop*>(waves[track_]);
+                for(int i = 0; i < 16; i++)
+                {
+                    loop->myPool.loadSample(i, chan[track_].samples[i]);
+                    loop->setParam(SynthVoice::reload__, i); // busca los golpes
                 }
             }
         }
@@ -2153,7 +2226,7 @@ void releaseSdPlayers()
 }
 
 // stop y mute: el SD SAMPLER en one shot sigue sonando hasta el final del sample (su noteOff no hace nada),
-// así que se para con un fundido corto. tracks: máscara de pistas (stop: todas; mute: las que acaban de entrar)
+// así que se para con un fundido corto. TEXTURE en HOLD y LOOP, igual. tracks: máscara de pistas (stop: todas; mute: las que acaban de entrar)
 FLASHMEM
 void stopSdOneShots(uint16_t tracks)
 {
@@ -2161,6 +2234,8 @@ void stopSdOneShots(uint16_t tracks)
     {
         if(!bitRead(tracks, t) || !(deviceInfo[t] & IS_DEVICE) || waves[t] == NULL) continue;
         if(chan[t].device == SAMPLE_PLAYER) static_cast<samplePlayer*>(waves[t])->stopOneShot();
+        else if(chan[t].device == TEXTURE_SYNTH) static_cast<TextureSynth*>(waves[t])->stopHold();
+        else if(chan[t].device == LOOP_PLAYER) static_cast<WarpLoop*>(waves[t])->stopLoop();
     }
 }
 

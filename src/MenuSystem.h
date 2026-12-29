@@ -536,7 +536,7 @@ void printCpu()
 
   tft.print("Firmware Version ");
   tft.print(firmwareVersion / 100.0f);
-  tft.println(" PB3");   // Padbangers Shortcuts
+  tft.println(" PB4");   // Padbangers Shortcuts
 
   float cpu = AudioProcessorUsage();
   if(cpu > 85.0f) tft.setTextColor(Red);

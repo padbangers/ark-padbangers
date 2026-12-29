@@ -7,6 +7,8 @@
 #include "synth_dc_exponential.h"
 #include "synth_wavetable_morph.h"
 #include "synth_fm4.h"
+#include "synth_texture.h"
+#include "synth_loop.h"
 #include "synth_modalvoice.h"
 #include "synth_vosim.h"
 #include "AudioSynthBassDrum.h"
@@ -3543,6 +3545,172 @@ FLASHMEM modData2 FmSynth::defParamSet(uint8_t track, uint8_t param)
   return result;
 }
 
+// generador de ruido y texturas: 8 modos y filtro multimodo, todo el DSP en AudioSynthTexture
+// (lib/Audio/texture_core); la envolvente de volumen, fuera
+class TextureSynth final : public SynthVoice
+{
+    AudioSynthTexture noise;
+    AudioEffectExpEnvelope ampEnv;
+    AudioConnection cord1;
+
+    uint8_t x_ = 64, y_ = 40, morph_ = 0, cutoff_ = 110, res_ = 20, decay_ = 68;
+    bool holding = false;   // la nota que suena es HOLD: no se apaga sola
+
+    void setFilter() { noise.filter(cutoffHz(cutoff_), res_ * (4.3f / 127.0f) + 0.7f, morph_ * (1.0f / 126.0f)); }
+    void setXY() { noise.xy(x_ * (1.0f / 127.0f), y_ * (1.0f / 127.0f)); }
+
+  public:
+    static const uint8_t HOLD = 127;   // DECAY al máximo: suena hasta la siguiente nota, el stop o el mute
+
+    ~TextureSynth();
+    AudioStream& getOutputStream(void) {AudioStream& result {ampEnv}; return result;};
+
+    TextureSynth();
+
+    enum param_
+    {
+      mode,
+      x,
+      y,
+      filtMode,     // LP > BP > HP
+
+      ampEnvAttack,
+      ampEnvDecay,
+      filtFrq,
+      filtRes,
+    };
+
+    static const char* modeName(uint8_t val);
+    // hasta 17 kHz: con los 10 kHz de la tabla, al ruido le faltan los agudos
+    static float cutoffHz(uint8_t val) { return filterTable[val & 127] * 1.7f; }
+
+    void noteOn(uint8_t MIDInote, uint8_t MIDIvel, bool slide)
+    {
+      (void)slide;
+      noise.pitch(tuneTable[MIDInote & 127] / tuneTable[60]);
+      noise.amplitude(volumeTable[MIDIvel & 127]);
+      // primero noteOn(): cambiar el sustain de una nota sostenida la cortaría con un click
+      ampEnv.noteOn();
+      holding = decay_ >= HOLD;
+      ampEnv.sustain(holding ? 1.0f : 0.0f);
+    }
+
+    void setParam(uint8_t param, uint8_t val)
+    {
+      switch(param)
+      {
+        case mode:
+          noise.mode(val);
+          break;
+        case x:
+          x_ = val;
+          setXY();
+          break;
+        case y:
+          y_ = val;
+          setXY();
+          break;
+        case filtMode:
+          morph_ = val;
+          setFilter();
+          break;
+        case filtFrq:
+          cutoff_ = val;
+          setFilter();
+          break;
+        case filtRes:
+          res_ = val;
+          setFilter();
+          break;
+        case ampEnvAttack:
+          ampEnv.attack(decayTable[val]);
+          break;
+        case ampEnvDecay:
+          decay_ = val;
+          if(val >= HOLD) break;   // desde la siguiente nota
+          ampEnv.decay(decayTable[val]);
+          release(decayTable[val]);   // si está en HOLD, se apaga con este decay
+          break;
+      }
+    }
+
+    // stop y mute (stopSdOneShots): el noteOff no hace nada, así que HOLD se apaga aquí
+    void stopHold() { release(10.0f); }
+
+    uint8_t getConstModParams() const override { return 0b00000110; } // X, Y
+    modData2 defParamSet(uint8_t track, uint8_t param);
+    void noteOff() {};
+    bool isPlaying(void) {return true;};
+    uint16_t getInfo() const override { return IS_DEVICE | NEEDS_NOTES; }
+
+  private:
+    void release(float ms)
+    {
+      if(!holding) return;
+      holding = false;
+      ampEnv.release(ms);
+      ampEnv.noteOff();
+    }
+};
+
+FLASHMEM TextureSynth::TextureSynth() : cord1(noise, 0, ampEnv, 0)
+{
+  noise.gate(&ampEnv);
+  ampEnv.sustain(0.0f);
+  ampEnv.hold(0.0f);
+}
+
+FLASHMEM TextureSynth::~TextureSynth(){DEVICE_DESTRUCTOR;}
+
+FLASHMEM const char* TextureSynth::modeName(uint8_t val)
+{
+  switch(val)   // en el orden de TextureCore::Mode
+  {
+    case TextureCore::DUST:        return "DUST";
+    case TextureCore::SAMPLE_HOLD: return "S&H";
+    case TextureCore::GATE:        return "GATE";
+    case TextureCore::RESO:        return "RESO";
+    case TextureCore::RADIO:       return "RADIO";
+    case TextureCore::RING:        return "RING";
+    case TextureCore::CLUSTER:     return "CLUSTER";
+    default:                       return "WALK";
+  }
+}
+
+FLASHMEM modData2 TextureSynth::defParamSet(uint8_t track, uint8_t param)
+{
+  (void)track;
+  modData2 result;
+  switch(param)
+  {
+    case mode:
+      result.defVal = 0;
+      break;
+    case x:
+      result.defVal = 64;
+      break;
+    case y:
+      result.defVal = 40;
+      break;
+    case filtMode:
+      result.defVal = 0;   // LP
+      break;
+    case ampEnvAttack:
+      result.defVal = 8;
+      break;
+    case ampEnvDecay:
+      result.defVal = 68;
+      break;
+    case filtFrq:
+      result.defVal = 110;
+      break;
+    case filtRes:
+      result.defVal = 20;
+      break;
+  }
+  return result;
+}
+
 class ComplexRaw final : public SynthVoice
 {
   private:
@@ -4549,7 +4717,7 @@ class samplePlayerMelodic final : public SynthVoice
       switch(param)
       {
         case setSample:
-          val = constrain(val, 0, 15);
+          val = myPool.selectSlot(constrain(val, 0, 15));   // un slot vacío no quita el sample que había
           if(poolSlot != val || ready == false)
           {
             bool ready2 = ready;
@@ -4777,7 +4945,7 @@ class samplePlayerGranular : public SynthVoice
       {
         case setSample: // 0..15 slot, 16..31 el mismo slot con los granos en los tics (SYNC)
           wave.setSync(val > 15);
-          val &= 15;
+          val = myPool.selectSlot(val);   // un slot vacío no quita el sample que había
           if(poolSlot != val || ready == false)
           {
             poolSlot = val;
@@ -4787,6 +4955,7 @@ class samplePlayerGranular : public SynthVoice
               audio_samples = myPool.getSamples(poolSlot);  // ✓ (sin dividir)
               buffer = myPool.getBuffer(poolSlot);
             }
+            else { buffer = nullptr; audio_samples = 0; channels = 1; }   // slot vacío: en silencio
 
             wave.setSource(buffer, audio_samples, channels);
           }
@@ -5219,7 +5388,7 @@ class loopPlayer final : public SynthVoice
       switch(param)
       {
         case setSample:
-          val = constrain(val, 0, 15);
+          val = myPool.selectSlot(constrain(val, 0, 15));   // un slot vacío no quita el sample que había
           if(poolSlot != val || ready == false)
           {
             bool ready2 = ready;
@@ -5391,6 +5560,244 @@ FLASHMEM modData2 loopPlayer::defParamSet(uint8_t track, uint8_t param)
 
     case decay:
       result.defVal = 90;
+      break;
+  }
+  return result;
+}
+
+// loop de la PSRAM a tempo con la canción: REPITCH, BEATS o TONES (lib/Audio/loop_core y loop_tones)
+class WarpLoop final : public SynthVoice
+{
+  public:
+    SamplePoolManager myPool;
+    AudioSynthLoop wave;
+
+  private:
+    AudioAmplifier ampL, ampR;   // cada salida como un stream
+    AudioConnection cordL, cordR;
+
+    // los golpes de cada slot, buscados al cargarlo (se lee el sample entero: no puede ser en el noteOn). PSRAM
+    struct Hits { uint32_t at[LoopCore::HITS]; };
+    Hits* hits;
+    uint8_t counts[16] = {};
+    uint8_t slot = 0, playing = 255;   // el elegido (puede estar vacío) y el que está puesto
+    uint8_t length_ = 0, start_ = 0, warp_ = LoopCore::BEATS, cutoff_ = 127, res_ = 0;
+    uint8_t lastTic = 0;               // 0: el siguiente tic toma la posición de la que parte
+    float beats = 4.0f, target = 0.0f;
+    float off = 0.0f;                  // lo que le faltaba al loop para estar donde pide la nota
+
+    void prepare(uint8_t s);
+    void putSample(uint8_t s);
+    void tic(uint8_t val);
+    void setFilter();
+
+  public:
+    static const uint8_t HOLD = 127;     // DECAY al máximo: suena hasta el stop o el mute
+    static const uint8_t LENGTHS = 8;    // AUTO, 1, 2, 4... 64 negras. Se guarda en los proyectos: los nuevos, al final
+    static const uint8_t STARTS = 64;    // posiciones de START en el loop
+    static const uint8_t OCTAVE = 12;    // PITCH: una octava arriba y abajo. TONES lee más PSRAM cuanto más agudo: con dos ya no da tiempo
+
+    WarpLoop();
+    ~WarpLoop();
+    AudioStream& getOutputStream(void) {AudioStream& result {ampL}; return result;};
+    AudioStream& getOutputStream2() override { return ampR; }
+
+    enum param_
+    {
+      setSample,
+      warp,
+      setLength,
+      setPitch,
+
+      setStart,
+      setDecay,
+      cutoff,
+      resonance,
+    };
+
+    void noteOn(uint8_t MIDInote, uint8_t MIDIvel, bool slide);
+    void setParam(uint8_t param, uint8_t val);
+
+    // stop y mute (stopSdOneShots)
+    void stopLoop() { wave.fadeOut(15.0f); }
+
+    // para la pantalla
+    bool tonesFull() const { return warp_ == LoopCore::TONES && !wave.hasTones(); }
+    void printLength(char* buffer, uint8_t val) const;
+    uint8_t hitCount(uint8_t s) const { return counts[s & 15]; }
+    float hitPlace(uint8_t s, uint8_t i) { const uint32_t n = myPool.getSamples(s & 15); return n ? (float)hits[s & 15].at[i] / n : 0.0f; }
+    float place() const { const float p = wave.position() / beats; return p < 1.0f ? p : 0.0f; }
+
+    uint8_t getConstModParams() const override { return 0b11001000; } // PITCH, CUTOFF, RES
+    modData2 defParamSet(uint8_t track, uint8_t param);
+    void noteOff() {};
+    bool isPlaying(void) {return wave.isPlaying();};
+    uint16_t getInfo() const override { return IS_DEVICE | NEEDS_NOTES | IS_STEREO | IS_PSRAM_SAMPLER | NO_SCOPE | NEEDS_TEMPO | NEEDS_UPDATE; }
+};
+
+FLASHMEM WarpLoop::WarpLoop() : cordL(wave, 0, ampL, 0), cordR(wave, 1, ampR, 0)
+{
+  hits = (Hits*)extmem_malloc(16 * sizeof(Hits));   // sin memoria, BEATS no corta
+  wave.mode(warp_);
+  wave.tempo(tempo);
+}
+
+FLASHMEM WarpLoop::~WarpLoop()
+{
+  DEVICE_DESTRUCTOR;
+  wave.stop();
+  if(hits) extmem_free(hits);
+}
+
+// slot recién cargado o vaciado
+FLASHMEM void WarpLoop::prepare(uint8_t s)
+{
+  if(s > 15) return;
+  if(s == playing) { wave.stop(); playing = 255; }
+  counts[s] = 0;
+  if(!hits || !myPool.isSlotLoaded(s)) return;
+  for(uint8_t i = 0; i < 16; i++)   // el mismo sample en otro slot
+  {
+    if(i == s || counts[i] == 0 || myPool.getBuffer(i) != myPool.getBuffer(s)) continue;
+    hits[s] = hits[i];
+    counts[s] = counts[i];
+    return;
+  }
+  counts[s] = LoopCore::findHits(myPool.getBuffer(s), myPool.getSamples(s), myPool.getChannels(s), hits[s].at);
+}
+
+// el sample elegido, en la siguiente nota: hasta entonces sigue el que suena
+FLASHMEM void WarpLoop::putSample(uint8_t s)
+{
+  playing = s;
+  const uint32_t frames = myPool.getSamples(s);
+  // AUTO: con el tempo de ahora, y no cambia hasta el siguiente sample
+  beats = length_ ? (float)(1 << (length_ - 1)) : LoopCore::guessBeats(frames, tempo);
+  wave.source(myPool.getBuffer(s), frames, myPool.getChannels(s), beats, hits ? hits[s].at : nullptr, counts[s]);
+}
+
+FLASHMEM void WarpLoop::noteOn(uint8_t MIDInote, uint8_t MIDIvel, bool slide)
+{
+  (void)MIDInote;
+  (void)slide;
+  const uint8_t s = myPool.selectSlot(slot);
+  if(!myPool.isSlotLoaded(s)) { wave.fadeOut(15.0f); return; }
+  if(s != playing) putSample(s);
+  wave.tempo(tempo);
+  const float from = start_ * beats / STARTS;
+  off = from - wave.position();
+  if(off > beats * 0.5f) off -= beats;
+  else if(off < beats * -0.5f) off += beats;
+  if(wave.noteOn(from, volumeTable[MIDIvel & 127])) off = 0.0f;   // empieza de nuevo, justo ahí
+  lastTic = 0;
+}
+
+// 24 por negra: el loop sigue a la canción también con reloj externo
+FLASHMEM void WarpLoop::tic(uint8_t val)
+{
+  if(!wave.isPlaying()) { lastTic = 0; return; }
+  const uint8_t passed = (val + 72 - lastTic) % 72;
+  wave.tempo(tempo);
+  if(lastTic == 0 || passed == 0 || passed > 6)   // la nota pudo caer entre dos tics: se mide desde ella
+  {
+    target = wave.position() + off;
+    off = 0.0f;
+    if(target < 0.0f) target += beats;
+  }
+  else target += passed * (1.0f / 24.0f);
+  while(target >= beats) target -= beats;
+  lastTic = val;
+  wave.sync(target);
+}
+
+FLASHMEM void WarpLoop::setFilter()
+{
+  wave.filter(TextureSynth::cutoffHz(cutoff_), 0.7f + res_ * (5.0f / 127.0f), cutoff_ >= 127);
+}
+
+FLASHMEM void WarpLoop::setParam(uint8_t param, uint8_t val)
+{
+  switch(param)
+  {
+    case setSample:
+      slot = val & 15;
+      myPool.selectSlot(slot);
+      break;
+    case warp:
+      warp_ = val;
+      // la memoria de TONES, solo si se usa; si no queda, suena como BEATS y se prueba otra vez en la siguiente nota
+      if(val == LoopCore::TONES) wave.openTones();
+      wave.mode(val);
+      break;
+    case setLength:
+      if(val == length_ || val >= LENGTHS) break;
+      length_ = val;
+      if(playing > 15) break;
+      beats = val ? (float)(1 << (val - 1)) : LoopCore::guessBeats(myPool.getSamples(playing), tempo);
+      wave.setBeats(beats);
+      lastTic = 0;
+      break;
+    case setPitch:
+      wave.pitch(pitch[60 - OCTAVE + (val > 2 * OCTAVE ? 2 * OCTAVE : val)]);
+      break;
+    case setStart:
+      start_ = val;
+      break;
+    case setDecay:
+      wave.decay(val >= HOLD ? 0.0f : decayTable[val]);
+      break;
+    case cutoff:
+      cutoff_ = val;
+      setFilter();
+      break;
+    case resonance:
+      res_ = val;
+      setFilter();
+      break;
+    case tempo__:
+      wave.tempo(tempo);   // val no lleva decimales
+      break;
+    case update__:
+      tic(val);
+      break;
+    case reload__:
+      prepare(val);
+      break;
+  }
+}
+
+FLASHMEM void WarpLoop::printLength(char* buffer, uint8_t val) const
+{
+  const int n = val ? 1 << (val - 1) : (int)beats;
+  const char* const prefix = val ? "" : "AUTO ";
+  if(val == 0 && playing > 15) strcpy(buffer, "AUTO");
+  else if(n < 4) sprintf(buffer, "%s%d/4", prefix, n);
+  else sprintf(buffer, "%s%d BAR", prefix, n / 4);
+}
+
+FLASHMEM modData2 WarpLoop::defParamSet(uint8_t track, uint8_t param)
+{
+  (void)track;
+  modData2 result;
+  switch(param)
+  {
+    case setSample:
+    case setLength:   // AUTO
+    case setStart:
+    case resonance:
+      result.defVal = 0;
+      break;
+    case warp:
+      result.defVal = LoopCore::BEATS;
+      break;
+    case setPitch:
+      result.defVal = OCTAVE;
+      break;
+    case setDecay:
+      result.defVal = HOLD;
+      break;
+    case cutoff:
+      result.defVal = 127;
       break;
   }
   return result;

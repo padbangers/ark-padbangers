@@ -1,9 +1,9 @@
 # Padbangers Shortcuts — unofficial firmware for the Befaco ARK
 
 This is a fork of the [official ARK firmware](https://github.com/Befaco/Ark) **1.10** with long-press shortcuts
-on four buttons, favorite pages on the encoders and an AUTO function in the oscilloscope. Everything else is the
-official 1.10 firmware, unchanged. It is **not** an official Befaco or Tesseract Modular release and is not
-supported by them.
+on four buttons, favorite pages on the encoders, an AUTO function in the oscilloscope, a sample browser and two new
+devices, LOOP and TEXTURE. Everything else is the official 1.10 firmware, unchanged. It is **not** an official Befaco or
+Tesseract Modular release and is not supported by them.
 
 | Hold for 0.5 s | Opens |
 |---|---|
@@ -16,7 +16,7 @@ supported by them.
 - It only counts when no other button is held. Any other button or encoder event while holding cancels it, so
   combinations such as CONFIG + TRACK stay as they were.
 - **Favorites** and **AUTO in the oscilloscope**: see below.
-- GLOBAL CONFIG › System Info shows **Firmware Version 1.10 PB3**. The version stored in the EEPROM and in presets
+- GLOBAL CONFIG › System Info shows **Firmware Version 1.10 PB4**. The version stored in the EEPROM and in presets
   stays 1.10, so projects and presets behave as with the official firmware.
 
 ### Favorites
@@ -49,7 +49,83 @@ AUTO adjusts the oscilloscope to the signal and follows it (CONFIG › UTILITIES
 - Slow signals take longer, up to 10 seconds. Signals below about 0.24 V take at least 2 seconds and are not followed. A
   fixed voltage is recognized after 2 seconds and shown relative to 0 V. Very rare, short pulses may not be recognized.
 
-**Install:** download `ARK_padbangers-shortcuts_1.10-pb3.hex` from the
+### Sample browser
+
+The sample list can load several samples at once. There are two ways into it:
+
+- **SELECT + click on encoder 1** on the DEVICE page, on a track with Sampler, Slicer, Granular, PolyGrains, LOOP or SD
+  Sampler. It opens when you let go of the encoder.
+- DEVICE CONFIG › Sample Pool and a click on a slot, as before.
+
+| In the list | |
+|---|---|
+| Turn E1 | browse and listen |
+| Turn E2 or E4 | preview volume |
+| **SELECT + turn E1** | mark a range; turn back to make it smaller |
+| **SELECT + click** | mark or unmark one sample |
+| Click | load: the marked samples, or the one under the cursor |
+
+- Without SELECT the list works as in the official firmware.
+- Mark up to 16 samples, from any bank (PREV / NEXT). They are loaded in the order you marked them.
+- Opened with SELECT + click, they go to the **free slots**. Opened from the Sample Pool, they fill the slots **from the one
+  you clicked**. The ARK asks before marked samples overwrite a slot.
+- Nothing marked: the sample goes to the current slot, or to the one you clicked.
+- After opening the list with SELECT + click, let go of SELECT once before you mark.
+- A new sampler starts with one sample; the other slots are empty. If SAMPLE points to an empty slot, the sample you had
+  before keeps playing until you load one there. The official firmware shows the first sample of bank 1 in empty slots.
+- SD Sampler has no slots: a click loads the sample, there is nothing to mark.
+
+### TEXTURE
+
+A noise and texture generator with a multimode filter, inspired by the Befaco Noise Plethora (new code, none of its
+algorithms copied). It is in SELECT DEVICE, after FoMo.
+
+| Page | Encoders |
+|---|---|
+| 1 | MODE, X, Y, LP.BP.HP |
+| 2 | ATTACK, DECAY, CUTOFF, RES |
+
+| MODE | Sound | X | Y |
+|---|---|---|---|
+| DUST | from single clicks to full noise | density | length of the clicks |
+| S&H | stepped digital noise | rate | irregularity |
+| GATE | noise chopped by two pulses | rate | pulse width |
+| RESO | noise through a wildly modulated filter | modulation speed | depth |
+| RADIO | pulses that disturb each other | pitch | cross modulation |
+| RING | metallic ring modulation | pitch | ratio and feedback |
+| CLUSTER | six inharmonic sines | pitch | FM depth |
+| WALK | four wandering pulses | range | step size |
+
+- The note transposes the sound; middle C leaves it as it is.
+- DECAY at maximum is **HOLD**: it sounds until the next note, stop or mute.
+- The official firmware does not know this device: it opens such a track empty. Do not save the project there.
+
+### LOOP
+
+Plays a loop from the sample pool in time with the project, also when the tempo changes while it sounds or comes from
+an external clock. It is in SELECT DEVICE, with the sample players, and loads samples like the Sampler (SELECT + E1).
+
+| Page | Encoders |
+|---|---|
+| 1 | SAMPLE, WARP, LENGTH, PITCH |
+| 2 | START, DECAY, CUTOFF, RES |
+
+| WARP | What it does | Good for |
+|---|---|---|
+| REPITCH | plays faster or slower, the pitch follows the tempo | drums, dub, everything near its own tempo |
+| BEATS | cuts the loop at its hits and starts each one in time | drums and percussion |
+| TONES | changes the tempo and keeps the pitch | chords, strings, melodies |
+
+- One note is enough: with DECAY at maximum (**HOLD**, the default) it goes on until stop or mute. A note that comes
+  where the loop already is does not interrupt it.
+- LENGTH is the length of the loop. AUTO takes the power of two that fits the tempo of the project when the sample
+  starts. If the loop runs at half or double speed, set it by hand (1/4 to 16 bars).
+- PITCH goes one octave up and down, in BEATS and TONES. START is where the note enters, in 64ths of the loop.
+- **TONES on two tracks at most.** On a third one the screen shows `FULL>BEATS` and it sounds like BEATS. A new note
+  needs 0.1 s to change into TONES; until then BEATS plays. Below about 60 % of the loop's tempo, plucked sounds blur.
+- The official firmware does not know this device: it opens such a track empty. Do not save the project there.
+
+**Install:** download `ARK_padbangers-shortcuts_1.10-pb4.hex` from the
 [Releases](https://github.com/padbangers/ark-padbangers/releases) and load it with
 [Teensy Loader](https://www.pjrc.com/teensy/loader.html), as described under *Installing the firmware* below.
 To go back, install the official firmware with the web updater
@@ -57,7 +133,8 @@ at [tesseractmodular.com/ARK](https://tesseractmodular.com/ARK/).
 
 The shortcuts are in `src/UI.h` (block "Padbangers Shortcuts", called from `processUI()` and
 `readUserInputs()`), the favorite pages in `src/MenuSystem.h` (`favPages`), AUTO in
-`src/scopeUI.h`. Build with
+`src/scopeUI.h`, TEXTURE in `lib/Audio/texture_core.cpp` and `src/voice.h` (`TextureSynth`),
+LOOP in `lib/Audio/loop_core.cpp`, `lib/Audio/loop_tones.cpp` and `src/voice.h` (`WarpLoop`). Build with
 `pio run -e teensy41`. More: [padbangers.com/ark-shortcuts.html](https://padbangers.com/ark-shortcuts.html).
 
 Licensed like the original under the [PolyForm Noncommercial License 1.0.0](LICENSES/PolyForm-Noncommercial-1.0.0.md)

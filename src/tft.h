@@ -555,6 +555,14 @@ void printLfo(uint8_t cycles = 2)
 
 const int zoomLevel = 4; // esta invertido, 1 seria zoom maximo
 
+// nombre del sample de un slot del pool; "empty" si está vacío
+FLASHMEM
+const char* poolSampleName(uint16_t id)
+{
+    const uint16_t bank = id / 128;
+    return bank < MAX_SAMPLE_BANKS ? audioTable[bank][id % 128].fileName : "empty";
+}
+
 FLASHMEM
 void printSampleName(bool melodic_sample_player = false)
 {
@@ -564,7 +572,8 @@ void printSampleName(bool melodic_sample_player = false)
     if(melodic_sample_player == true)
     {
         // en loopPlacer aka Slicer el mismo parámetro es sample select (es el 0)
-        int sampleId = chan[selTrack].samples[trkScn[selTrack][samplePlayerMelodic::param_::setSample]];
+        const uint16_t sampleId = chan[selTrack].samples[trkScn[selTrack][samplePlayerMelodic::param_::setSample] & 15];
+        if(sampleId / 128 >= MAX_SAMPLE_BANKS) return;   // slot vacío
         // nuevo sistema
         bank_ = sampleId / 128;
         sample_ = sampleId % 128;
@@ -861,10 +870,7 @@ void printDeviceParamToBuffer(char* buffer, uint8_t track, uint8_t param)
                     break;
                 case PolyGrains::param_::setSample: // 16..31: el mismo slot con SYNC
                 {
-                    uint16_t sampleId = chan[selTrack].samples[val & 15];
-                    uint8_t bank_ = sampleId / 128;
-                    uint8_t sample_ = sampleId % 128;
-                    snprintf(buffer, 20, "%s%s", val > 15 ? "SYNC " : "", audioTable[bank_][sample_].fileName); // 20: el buffer más corto de los que llaman
+                    snprintf(buffer, 20, "%s%s", val > 15 ? "SYNC " : "", poolSampleName(chan[selTrack].samples[val & 15])); // 20: el buffer más corto de los que llaman
                 }
                     break;
                 case PolyGrains::param_::envelope: // A:ataque / D:release
@@ -877,6 +883,30 @@ void printDeviceParamToBuffer(char* buffer, uint8_t track, uint8_t param)
                     break;
                 default:
                     sprintf(buffer, "%d", val);
+                    break;
+            }
+            break;
+        case TEXTURE_SYNTH:
+            switch(param)
+            {
+                case TextureSynth::param_::mode:
+                    strcpy(buffer, TextureSynth::modeName(val));
+                    break;
+                case TextureSynth::param_::filtMode:
+                    sprintf(buffer, "%.1f%%", val / 1.26f);
+                    break;
+                case TextureSynth::param_::ampEnvAttack:
+                    printDecayToBuffer(buffer, decayTable[val]);
+                    break;
+                case TextureSynth::param_::ampEnvDecay:
+                    if(val >= TextureSynth::HOLD) strcpy(buffer, "HOLD");
+                    else printDecayToBuffer(buffer, decayTable[val]);
+                    break;
+                case TextureSynth::param_::filtFrq:
+                    sprintf(buffer, "%.1fHz", TextureSynth::cutoffHz(val));
+                    break;
+                default:
+                    printPercentToBuffer(buffer, val);
                     break;
             }
             break;
@@ -1120,11 +1150,8 @@ void printDeviceParamToBuffer(char* buffer, uint8_t track, uint8_t param)
             {
                 case samplePlayerMelodic::param_::setSample:
                 {
-                    uint16_t sampleId = chan[selTrack].samples[val];
-                    uint8_t bank_ = sampleId / 128;
-                    uint8_t sample_ = sampleId % 128;
-                    // el nombre puede tener 29 caracteres y algunos buffers solo 20: se corta a 15
-                    snprintf(buffer, 16, "%s", audioTable[bank_][sample_].fileName);
+                                        // el nombre puede tener 29 caracteres y algunos buffers solo 20: se corta a 15
+                    snprintf(buffer, 16, "%s", poolSampleName(chan[selTrack].samples[val & 15]));
                 }
                     break;
                 case samplePlayerMelodic::param_::attack:
@@ -1597,11 +1624,8 @@ void printDeviceParamToBuffer(char* buffer, uint8_t track, uint8_t param)
             {
                 case loopPlayer::param_::setSample:
                 {
-                    uint16_t sampleId = chan[selTrack].samples[val];
-                    uint8_t bank_ = sampleId / 128;
-                    uint8_t sample_ = sampleId % 128;
-                    // el nombre puede tener 29 caracteres y algunos buffers solo 20: se corta a 15
-                    snprintf(buffer, 16, "%s", audioTable[bank_][sample_].fileName);
+                                        // el nombre puede tener 29 caracteres y algunos buffers solo 20: se corta a 15
+                    snprintf(buffer, 16, "%s", poolSampleName(chan[selTrack].samples[val & 15]));
                 }
                     break;
                 case loopPlayer::param_::setMaxSlices:
@@ -1644,6 +1668,41 @@ void printDeviceParamToBuffer(char* buffer, uint8_t track, uint8_t param)
                     sprintf(buffer, "HP %.1fHz", filterTable[(val - 64) * 2]);
                     else
                     sprintf(buffer, "OFF");
+                    break;
+            }
+            break;
+        case LOOP_PLAYER:
+            switch(param)
+            {
+                case WarpLoop::param_::setSample:
+                    snprintf(buffer, 16, "%s", poolSampleName(chan[selTrack].samples[val & 15]));
+                    break;
+                case WarpLoop::param_::warp:
+                    if(val == LoopCore::REPITCH) strcpy(buffer, "REPITCH");
+                    else if(val == LoopCore::BEATS) strcpy(buffer, "BEATS");
+                    else strcpy(buffer, static_cast<WarpLoop*>(waves[selTrack])->tonesFull() ? "FULL>BEATS" : "TONES");
+                    break;
+                case WarpLoop::param_::setLength:
+                    static_cast<WarpLoop*>(waves[selTrack])->printLength(buffer, val);
+                    break;
+                case WarpLoop::param_::setPitch:
+                    // en REPITCH la afinación la pone el tempo
+                    if(trkScn[selTrack][WarpLoop::param_::warp] == LoopCore::REPITCH) strcpy(buffer, "BY TEMPO");
+                    else sprintf(buffer, "%d st", val - WarpLoop::OCTAVE);
+                    break;
+                case WarpLoop::param_::setStart:
+                    sprintf(buffer, "%d/%d", val, WarpLoop::STARTS);
+                    break;
+                case WarpLoop::param_::setDecay:
+                    if(val >= WarpLoop::HOLD) strcpy(buffer, "HOLD");
+                    else printDecayToBuffer(buffer, decayTable[val]);
+                    break;
+                case WarpLoop::param_::cutoff:
+                    if(val >= 127) strcpy(buffer, "OFF");
+                    else sprintf(buffer, "%.1fHz", TextureSynth::cutoffHz(val));
+                    break;
+                default:
+                    printPercentToBuffer(buffer, val);
                     break;
             }
             break;
@@ -1704,10 +1763,7 @@ void printDeviceParamToBuffer(char* buffer, uint8_t track, uint8_t param)
             {
                 case 0: // 16..31: el mismo slot con SYNC
                 {
-                    uint16_t sampleId = chan[selTrack].samples[val & 15];
-                    uint8_t bank_ = sampleId / 128;
-                    uint8_t sample_ = sampleId % 128;
-                    snprintf(buffer, 20, "%s%s", val > 15 ? "SYNC " : "", audioTable[bank_][sample_].fileName); // 20: el buffer más corto de los que llaman
+                    snprintf(buffer, 20, "%s%s", val > 15 ? "SYNC " : "", poolSampleName(chan[selTrack].samples[val & 15])); // 20: el buffer más corto de los que llaman
                 }
                     break;
                 default:
@@ -3585,6 +3641,7 @@ SamplePoolManager* trackSamplePool(uint8_t t)
 {
     if(chan[t].device == SAMPLE_PLAYER_MELODIC) return &static_cast<samplePlayerMelodic*>(waves[t])->myPool;
     if(chan[t].device == SLICER) return &static_cast<loopPlayer*>(waves[t])->myPool;
+    if(chan[t].device == LOOP_PLAYER) return &static_cast<WarpLoop*>(waves[t])->myPool;
     if(chan[t].device == GRANULAR_SYNTH || chan[t].device == POLY_GRAINS) return &static_cast<samplePlayerGranular*>(waves[t])->myPool;
     return nullptr;
 }
@@ -3615,7 +3672,7 @@ void printSamplePool()
         if(loaded)
         {
             const uint16_t id = chan[selTrack].samples[i];
-            printFileListName(audioTable[id / 128][id % 128].fileName);
+            printFileListName(poolSampleName(id));
         }
         else tft.print("empty");
     }
@@ -3628,7 +3685,16 @@ FLASHMEM
 void printSampleSelect()
 {
     const bool forSlot = selMenu == SAMPLES_ON_MICROSD_2;
-    printFileListTitle(forSlot ? "SELECT SAMPLE" : "SAMPLES ON SD");
+    if(forSlot && markedCount > 0)
+    {
+        SamplePoolManager* p = trackSamplePool(selTrack);
+        uint8_t freeSlots = 0;
+        for(uint8_t i = 0; i < 16; i++) if(p != nullptr && !p->isSlotLoaded(i)) freeSlots++;
+        char title[24];
+        sprintf(title, "%d MARKED  %d FREE", markedCount, freeSlots);
+        printFileListTitle(title);
+    }
+    else printFileListTitle(forSlot ? "SELECT SAMPLE" : "SAMPLES ON SD");
     const int16_t count = maxWav[selSampleBank];
     if(count == 0)
     {
@@ -3653,6 +3719,8 @@ void printSampleSelect()
         sprintf(num, "%d", i + 1);
         const int16_t y = drawFileListRow(i, first, i == uiSelect, false, num);
         printFileListName(audioTable[selSampleBank][i].fileName);
+        // marcado para cargar: barra verde en el borde
+        if(forSlot && markedIndex(selSampleBank * 128 + i) >= 0) tft.fillRect(0, y - 2, 2, FILE_LIST_ROW_H, Green);
         if(inPool(i)) drawInUseMark(FILE_LIST_MARK_X, y + 2, i == uiSelect ? UiMenuSelected : UiHighlight);
     }
     drawScrollArrows(first > 0, first + SAMPLE_LIST_ROWS < count, 38, 114);
@@ -6088,7 +6156,7 @@ void printSelectDevice(bool fx)
         else if(current == itemId(i))                   tft.setTextColor(Green);
         else                                            tft.setTextColor(White);
         tft.setCursor(lx, y);
-        tft.print(fx ? devFxNameLowercase[itemId(i)] : deviceNameLowercase[itemId(i)]);
+        tft.print(fx ? devFxNameLowercase[itemId(i)] : deviceNameLowercase[deviceRow(itemId(i))]);
     }
     drawScrollArrows(off > 0, lastWhole < count - 1);
 
@@ -6288,7 +6356,7 @@ void printSlicer()
 
     loopPlayer* sampler = static_cast<loopPlayer*>(waves[selTrack]);
 
-    const uint8_t poolSlot = liveValue(selTrack, 0);
+    const uint8_t poolSlot = sampler->myPool.audibleSlot(liveValue(selTrack, 0));
     const int8_t* p = sampler->myPool.getPreview(poolSlot);
     if (p) {
         const int base = DISPLAY_OFFSET + 25;
@@ -6311,6 +6379,35 @@ void printSlicer()
     int x3 = sampler->getPosition() + 1;
     tft.drawLine(x3, DISPLAY_OFFSET + 2, x3, DISPLAY_OFFSET + 49, Green);
 
+}
+
+// LOOP: la onda, los golpes donde corta BEATS, el inicio y el cabezal
+FLASHMEM
+void printLoop()
+{
+    tft.drawRect(0, DISPLAY_OFFSET + 1, 160, 50, DarkGrey);
+    WarpLoop* loop = static_cast<WarpLoop*>(waves[selTrack]);
+    const uint8_t poolSlot = loop->myPool.audibleSlot(liveValue(selTrack, WarpLoop::param_::setSample));
+    if(trkScn[selTrack][WarpLoop::param_::warp] == LoopCore::BEATS)
+    {
+        for(uint8_t i = 0; i < loop->hitCount(poolSlot); i++)
+            tft.drawFastVLine(1 + loop->hitPlace(poolSlot, i) * PREVIEW_W, DISPLAY_OFFSET + 2, 48, DarkGrey);
+    }
+    const int8_t* p = loop->myPool.getPreview(poolSlot);
+    if(p)
+    {
+        const int base = DISPLAY_OFFSET + 25;
+        const bool isLong = loop->myPool.isPreviewLong(poolSlot);
+        for(int i = 0; i < PREVIEW_W; i++)
+        {
+            if(isLong) tft.drawFastVLine(i, base + p[i * 2], (p[i * 2 + 1] - p[i * 2]) + 1, Orange);
+            else if(i > 0) tft.drawLine(i, base + p[i * 2 - 2], i + 1, base + p[i * 2], Orange);
+        }
+    }
+    const uint8_t start = trkScn[selTrack][WarpLoop::param_::setStart];
+    if(start > 0) tft.drawFastVLine(1 + (start * PREVIEW_W) / WarpLoop::STARTS, DISPLAY_OFFSET + 2, 48, LightGrey);
+    if(loop->wave.isPlaying())
+        tft.drawFastVLine(1 + loop->place() * PREVIEW_W, DISPLAY_OFFSET + 2, 48, Green);
 }
 
 FLASHMEM
@@ -6342,7 +6439,7 @@ void printSample()
     samplePlayerMelodic* sampler = static_cast<samplePlayerMelodic*>(waves[selTrack]);
     if(sampler)
     {
-        const uint8_t poolSlot = liveValue(selTrack, 0); // el sample que suena, con modulación
+        const uint8_t poolSlot = sampler->myPool.audibleSlot(liveValue(selTrack, 0)); // el sample que suena, con modulación
         const int8_t* p = sampler->myPool.getPreview(poolSlot);
         if (p) {
             const int base = DISPLAY_OFFSET + 25;
@@ -6382,8 +6479,8 @@ FLASHMEM void printGranular()
     // marco del osciloscopio y línea central
     tft.drawRect(0, DISPLAY_OFFSET + 1, 160, 50, DarkGrey);
 
-    const uint8_t poolSlot = liveValue(selTrack, chan[selTrack].device == POLY_GRAINS ? PolyGrains::param_::setSample : 0) & 15; // 16..31 = SYNC
     samplePlayerGranular* sampler = static_cast<samplePlayerGranular*>(waves[selTrack]);
+    const uint8_t poolSlot = sampler->myPool.audibleSlot(liveValue(selTrack, chan[selTrack].device == POLY_GRAINS ? PolyGrains::param_::setSample : 0)); // 16..31 = SYNC
 
     const int8_t* p = sampler->myPool.getPreview(poolSlot);
     if (p) {
@@ -6995,6 +7092,10 @@ void printDevice() // patalla dividida en 4
         {
             printSlicer();
         }
+        else if (chan[selTrack].device  == LOOP_PLAYER)
+        {
+            printLoop();
+        }
         else if (chan[selTrack].device  == GRANULAR_SYNTH || chan[selTrack].device  == POLY_GRAINS)
         {
             printGranular();
@@ -7062,6 +7163,7 @@ void printDevice() // patalla dividida en 4
                 || (deviceId == HARMONIC_OSCILLATOR && devParam == 2) // harmonic osc
                 || (deviceId == RAW_COMPLEX && devParam == 2)
                 || (deviceId == ENVELOPE && devParam == 4)
+                || (deviceId == LOOP_PLAYER && devParam == WarpLoop::param_::setPitch)
             )  mode = 1;
             else if((deviceId == SAMPLE_PLAYER && devParam == 2) 
                 || (deviceId == SAMPLE_PLAYER_MELODIC && devParam == 1)
