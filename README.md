@@ -1,4 +1,4 @@
-# Padbangers Firmware — unofficial firmware for the Befaco ARK
+# Befaco ARK Padbangers Firmware (unofficial)
 
 **More pictures, details and the download: [padbangers.com/ark-shortcuts.html](https://padbangers.com/ark-shortcuts.html)** · [All releases](https://github.com/padbangers/ark-padbangers/releases)
 
