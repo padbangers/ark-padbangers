@@ -1,9 +1,15 @@
 # Padbangers Firmware — unofficial firmware for the Befaco ARK
 
+**More pictures, details and the download: [padbangers.com/ark-shortcuts.html](https://padbangers.com/ark-shortcuts.html)** · [All releases](https://github.com/padbangers/ark-padbangers/releases)
+
+<p align="center"><img src="docs/images/padbangers/devices.webp" width="80%" alt="The two new devices on the ARK screen: LOOP and TEXTURE"></p>
+
 This is a fork of the [official ARK firmware](https://github.com/Befaco/Ark) **1.10** with long-press shortcuts
 on five buttons, favorite pages on the encoders, an AUTO function in the oscilloscope, a sample browser, two new
 devices, LOOP and TEXTURE, an ENVELOPE that can loop, and recording: loops as samples and CV into patterns. Everything else is the official 1.10 firmware, unchanged. It is **not** an official Befaco or
 Tesseract Modular release and is not supported by them.
+
+<p align="center"><img src="docs/images/padbangers/shortcuts.webp" width="80%" alt="Hold MIXER, PROJECT, TRACK, DEVICE or REC for half a second, with the page each one opens"></p>
 
 | Hold for 0.5 s | Opens |
 |---|---|
@@ -22,6 +28,8 @@ Tesseract Modular release and is not supported by them.
 
 ### Favorites
 
+<p align="center"><img src="docs/images/padbangers/favorites.webp" width="80%" alt="GLOBAL CONFIG, Favorites, and four of the pages it can open"></p>
+
 GLOBAL CONFIG › Favorites (last line) gives each of the four encoders below the screen two pages:
 **SHIFT + turn left** and **SHIFT + turn right**, one click. E1 is top left, E2 top right, E3 bottom left, E4 bottom right.
 
@@ -33,6 +41,8 @@ SHIFT + click on the encoders stays as in the official firmware (it clears param
 direction set to OFF turns as always. The four encoders of the control panel are not affected.
 
 ### Oscilloscope: AUTO
+
+<p align="center"><img src="docs/images/padbangers/scope-auto.webp" width="80%" alt="The oscilloscope before and after pressing AUTO"></p>
 
 AUTO adjusts the oscilloscope to the signal and follows it (CONFIG › UTILITIES › Scope). It is off when you open the scope.
 
@@ -51,6 +61,8 @@ AUTO adjusts the oscilloscope to the signal and follows it (CONFIG › UTILITIES
   fixed voltage is recognized after 2 seconds and shown relative to 0 V. Very rare, short pulses may not be recognized.
 
 ### Sample browser
+
+<p align="center"><img src="docs/images/padbangers/sample-browser.webp" width="80%" alt="The sample list with marked samples and the SELECT combinations"></p>
 
 The sample list can load several samples at once. There are two ways into it:
 
@@ -78,6 +90,8 @@ The sample list can load several samples at once. There are two ways into it:
 
 ### TEXTURE
 
+<p align="center"><img src="docs/images/padbangers/texture-modes.webp" width="80%" alt="The eight modes of TEXTURE as waveforms"></p>
+
 A noise and texture generator with a multimode filter, inspired by the Befaco Noise Plethora (new code, none of its
 algorithms copied). It is in SELECT DEVICE, after FoMo.
 
@@ -102,6 +116,8 @@ algorithms copied). It is in SELECT DEVICE, after FoMo.
 - The official firmware does not know this device: it opens such a track empty. Do not save the project there.
 
 ### LOOP
+
+<p align="center"><img src="docs/images/padbangers/loop-warp.webp" width="80%" alt="The same loop at another tempo with REPITCH, BEATS and TONES"></p>
 
 Plays a loop from the sample pool in time with the project, also when the tempo changes while it sounds or comes from
 an external clock. It is in SELECT DEVICE, with the sample players, and loads samples like the Sampler (SELECT + E1).
@@ -128,6 +144,8 @@ an external clock. It is in SELECT DEVICE, with the sample players, and loads sa
 
 ### ENVELOPE: LOOP and CONT
 
+<p align="center"><img src="docs/images/padbangers/envelope-loop.webp" width="80%" alt="The envelope with LOOP off, GATE and FREE"></p>
+
 The ENVELOPE device (CV out) can repeat itself. LOOP is on a new third page: press DEVICE until the third dot lights up and
 turn encoder 1.
 
@@ -142,11 +160,16 @@ turn encoder 1.
 - A white dot runs along the curve and shows where the envelope is. While a note is held at SUSTAIN it waits there.
   GLOBAL CONFIG › **ENV View**: *Dot*, or *Stock* for the page without the dot, as in the official firmware.
 - LOOP is saved per scene and can be locked per step.
+
+<p align="center"><img src="docs/images/padbangers/envelope-dot.webp" width="80%" alt="Animation: the dot on the curve of ENVELOPE, with LOOP off and with GATE"></p>
+
 - **CONT:** an LFO or any other source can now move ATTACK, DECAY, SUSTAIN, RELEASE, AMP, OFFSET and LIN / EXP while the envelope
   runs, not only at each note. A new ENVELOPE starts with CONT; in older projects it stays on S&H until you change it in MOD.
 - The official firmware ignores LOOP and plays the envelope once.
 
 ### Sample REC
+
+<p align="center"><img src="docs/images/padbangers/sample-rec.webp" width="80%" alt="Sample REC waits for the downbeat, records one bar and plays it from the next free slot"></p>
 
 Records a loop from the ARK itself into a sample slot, for Sampler, Slicer, Granular, PolyGrains, LOOP and SD Sampler.
 
@@ -162,6 +185,8 @@ Records a loop from the ARK itself into a sample slot, for Sampler, Slicer, Gran
 - The ARK needs at least one sample in bank 1 to open a sample player, as in the official firmware.
 
 ### CV Recorder: REC, gate and OUT
+
+<p align="center"><img src="docs/images/padbangers/cv-recorder.webp" width="80%" alt="Patch CV and gate, turn REC on, choose where it plays"></p>
 
 The CV Record device can now record notes too, for example a good loop of a Turing Machine, and play them on a synth inside
 the ARK.
