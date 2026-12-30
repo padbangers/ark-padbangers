@@ -10,6 +10,12 @@ using namespace newdigate; // for AudioEventResponder
 #define PREVIEW_PROBES   64   // lecturas máximas por columna
 #define PREVIEW_SCALE    1310
 
+// Sample REC (recorder.h) saves a recording from the memory of its slot. Until it is on the card:
+uint16_t recSavingId = EMPTY_SAMPLE;    // its sample id, that cannot be read yet
+const int16_t* poolHeld = nullptr;      // its memory, that must not be freed here
+bool poolHeldFree = false;              // no slot uses it any more: recorder.h frees it
+void recFinishSaving();
+
 struct SampleSlot {
     int16_t* buffer;
     uint32_t samples;
@@ -46,6 +52,8 @@ public:
         if(slotIndex >= 16) return false;
         bitWrite(vacant, slotIndex, sampleId == EMPTY_SAMPLE);
         if(sampleId == EMPTY_SAMPLE) { clearSlot(slotIndex); return true; }
+        
+        if(sampleId == recSavingId) recFinishSaving();
         
         uint8_t sampleNum = sampleId & 0x7F;
         uint8_t bankNum = sampleId >> 7;
@@ -152,6 +160,19 @@ public:
         return result;
     }
     
+    // a recording (Sample REC): the slot takes over its memory
+    FLASHMEM void adopt(uint8_t slotIndex, int16_t* buffer, uint32_t samples, uint8_t channels, uint16_t sampleId) {
+        bitClear(vacant, slotIndex);
+        clearSlot(slotIndex);
+        slots[slotIndex] = {buffer, samples, sampleId, channels, 1, true};
+        generatePreview(slotIndex);
+    }
+
+    // Padbangers: a recording could not be saved. It goes on playing, but its id is free for the next one
+    FLASHMEM void forget(uint16_t sampleId) {
+        for(SampleSlot& s : slots) if(s.sampleId == sampleId) s.sampleId = EMPTY_SAMPLE;
+    }
+
     // El slot que suena al elegir este: un slot vacío deja puesto el sample que había. Si no había
     // (proyecto recién cargado), el del slot con sample más cercano por debajo
     FLASHMEM uint8_t audibleSlot(uint8_t slotIndex) const {
@@ -263,7 +284,8 @@ private:
                     Serial.flush();
                     #endif
 
-                    extmem_free(slots[originalSlot].buffer);
+                    if(slots[originalSlot].buffer == poolHeld) poolHeldFree = true;
+                    else extmem_free(slots[originalSlot].buffer);
                     PSRAM_RELAX;
 
                     #ifdef ARK_DEBUG

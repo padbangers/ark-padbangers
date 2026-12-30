@@ -77,6 +77,16 @@ public:
 		release_forced_count = milliseconds2count(milliseconds);
 		if (release_count == 0) release_count = 1;
 	}
+	void close() {   // silence at once, like the one in AudioEffectExpEnvelope
+		__disable_irq();
+		mult_hires = 0;
+		state = 0;
+		__enable_irq();
+	}
+	float getGain() { return (state == 0) ? 0.0f : mult_hires * (1.0f / 1073741824.0f); }
+	// for the screen: the state (0 idle, 1 delay, 2 attack, 3 hold, 4 decay, 5 sustain, 6 release, 7 forced) and how much of
+	// it has passed, 0 to 1. With the audio interrupt off
+	uint8_t stage(float &passed) const;
 	bool isActive();
 	bool isSustain();
 	virtual void update(void);

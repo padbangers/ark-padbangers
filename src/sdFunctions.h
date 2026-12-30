@@ -108,9 +108,12 @@ void setTrack(uint8_t t)
   fillFlags(getActPatt(t), t);
 }
 
+void recAbort();     // recorder.h
+
 FLASHMEM void destroyer()
 {
     backupSystem.clearAllBackups();
+    recAbort();     // Sample REC: its track goes away
     
     for(int t = 0; t < MAX_TRACKS; t++)
     { 

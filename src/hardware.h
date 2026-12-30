@@ -114,6 +114,7 @@ uint16_t my_frame_buffer[160*128];
 bool displayNeedsUpdate;
 // Inicialización del objeto TFT usando SPI1
 ST7735_t3 tft = ST7735_t3(TFT_CS, TFT_DC, TFT_MOSI, TFT_SCLK, TFT_RST);
+#include "bootLogo.h"
 
 PROGMEM
 const uint8_t noteToColor[12] =
@@ -449,8 +450,9 @@ void hardwareInit()
     tft.setFont(Arial_10);
     tft.fillScreen(Black);
     tft.setCursor(0,0);
-    tft.print("Firmware version ");
-    tft.println(firmwareVersion / 100.0);
+    tft.print("Firmware ");
+    tft.print(firmwareVersion / 100.0);
+    tft.println(" PB4");   // Padbangers Firmware
 
     tft.updateScreenAsync();
 
@@ -561,6 +563,7 @@ void hardwareInit()
     }
 
     tft.updateScreenAsync();
+    logoLaugh((160 - LOGO_W) / 2, 128 - LOGO_H);   // Padbangers: below the text
 
     //  MIDI CC:
     usbHostMidi.setHandleControlChange(storeCC);

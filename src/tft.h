@@ -519,6 +519,16 @@ void printWaveformToBuffer(char* buffer, uint8_t w)
     }
 }
 
+// Punto que recorre la curva de ENVELOPE: 5 x 5 sin esquinas, con borde negro para que se vea sobre la línea
+FLASHMEM
+void drawPlayDot(int16_t x, int16_t y)
+{
+    tft.fillRect(x - 3, y - 2, 7, 5, Black);
+    tft.fillRect(x - 2, y - 3, 5, 7, Black);
+    tft.fillRect(x - 2, y - 1, 5, 3, White);
+    tft.fillRect(x - 1, y - 2, 3, 5, White);
+}
+
 FLASHMEM
 void printLfo(uint8_t cycles = 2)
 {
@@ -617,7 +627,9 @@ FLASHMEM void printSlowOsc()
         int16_t *buffer = oscilloscope.readBuffer();
         if(oscPos % zoomLento == 0)
         {
-            oscArray[oscPos / zoomLento] = buffer[0]; // >> 8;
+            // CV Recorder with OUT = a track: its output is at 0 V, but the curve should be seen
+            const bool internalCv = chan[selTrack].device == CV_RECORDER && trkScn[selTrack][TRKSCN_DEV_1 + CvRecorder::param_::out] != 0;
+            oscArray[oscPos / zoomLento] = internalCv ? waves[selTrack]->getVal() * 256 : buffer[0]; // >> 8;
         }
 
         oscilloscope.freeBuffer();
@@ -1580,6 +1592,24 @@ void printDeviceParamToBuffer(char* buffer, uint8_t track, uint8_t param)
                     if(val == 0) sprintf(buffer, "OFF");
                     else sprintf(buffer, "CC %d", val - 1);
                     break;
+                case CvRecorder::param_::gateIn:
+                    if(val == 0) strcpy(buffer, "OFF");
+                    else sprintf(buffer, "%c", 'A' + val - 1);
+                    break;
+                case CvRecorder::param_::barMode:
+                    if(val >= 3) strcpy(buffer, "FREE");
+                    else sprintf(buffer, val == 0 ? "%d BAR" : "%d BARS", 1 << val);
+                    break;
+                case CvRecorder::param_::rec:
+                {
+                    const uint8_t state = cvRecState(track);
+                    strcpy(buffer, state == 0 ? "OFF" : state == 1 ? "WAIT" : "ON");
+                }
+                    break;
+                case CvRecorder::param_::out:
+                    if(val == 0) strcpy(buffer, "EXT");
+                    else sprintf(buffer, "INT T%d", val);
+                    break;
                     
                 default:
                     sprintf(buffer, "%d", val);    
@@ -1794,6 +1824,13 @@ void printDevFxParamToBuffer(char* buffer, uint8_t track, uint8_t param)
         }
     }
     else tft.setTextColor(Green); // Yellow);
+
+    if(deviceInfo[track] & HAS_LOOP_PAGE)
+    {
+        static const char modes[EnvCore::MODES][5] PROGMEM = {"OFF", "GATE", "FREE"};
+        strcpy(buffer, param == 0 ? modes[min(val, EnvCore::MODES - 1)] : "");
+        return;
+    }
 
     switch(chan[track].devFx)
     {
@@ -2197,6 +2234,10 @@ inline uint16_t textHash(const char* s)
     return h;
 }
 
+uint8_t recHeader();             // recorder.h
+extern bool recBlink;
+void recPrint(char* buffer, uint16_t id);
+
 FLASHMEM
 void printHeader()
 {
@@ -2241,6 +2282,7 @@ void printHeader()
 
 
     char buffer[20];
+    bool sceneShown = false;
 
     tft.setTextColor(UiHeaderText);
     tft.setFont(HEADER_FONT);
@@ -2267,7 +2309,7 @@ void printHeader()
             {
                 // nombre del device fx: en su página del DEVICE MENU, y en MOD con uno de sus parámetros
                 // elegido (si la pista tiene fx); si no, el del device
-                const bool fxInDevice = selMenu == DEVICE_MENU && selPage == 2;
+                const bool fxInDevice = selMenu == DEVICE_MENU && selPage == 2 && !(deviceInfo[selTrack] & HAS_LOOP_PAGE);
                 const bool fxInMod = selMenu >= MOD_MENU && selMenu <= MOD_AMOUNT
                     && selParam >= DEV_FX_1_PARAM && selParam <= DEV_FX_4_PARAM && (fxInfo[selTrack] & IS_DEVICE);
                 if(fxInDevice || fxInMod)
@@ -2435,8 +2477,30 @@ void printHeader()
                 tft.setCursor(139, HEADER_TEXT_Y, true);
                 sprintf(buffer, "X%02d", selScene + 1);
                 tft.print(buffer);
+                sceneShown = true;
             }
             break;
+    }
+
+    // Padbangers: while something is being recorded (recorder.h) the scene, X01, blinks slowly: red, or orange until the
+    // bar starts. The pages without it have a dot
+    const uint8_t rec = recHeader();
+    if(rec != 0)
+    {
+        const uint16_t color = rec == 2 ? Red : Orange;
+        if(!sceneShown)
+        {
+            tft.fillRoundRect(150, 0, 10, 10, 2, Black);
+            tft.fillRoundRect(152, 2, 6, 6, 3, color);
+        }
+        else if(recBlink)
+        {
+            tft.fillRect(120, 0, 40, HEADER_H, color);
+            tft.setTextColor(rec == 2 ? White : Black);
+            tft.setCursor(139, HEADER_TEXT_Y, true);
+            tft.print(buffer);
+            tft.setTextColor(UiHeaderText);
+        }
     }
 
     tft.setFont(Arial_10);
@@ -2538,7 +2602,8 @@ void drawMacroCard(uint8_t id, int16_t x, int16_t y, const uint8_t* history, uin
 
 // las barras pintan el valor suavizado (macro[]): mientras alguno no ha llegado a su destino, la pantalla
 // MACRO se sigue repintando (lo mira el loop al pintar); si no, un salto grande se veía una acción tarde
-inline bool macrosMoving()
+FLASHMEM
+bool macrosMoving()
 {
     for(uint8_t m = 0; m < 4; m++) if(macro[m] != macros[m].getTarget()) return true;
     return false;
@@ -3523,7 +3588,7 @@ FLASHMEM void displayModList()
 
                         if(param >= DEV_1_PARAM && param <= DEV_8_PARAM && (deviceInfo[trk] & IS_DEVICE))
                             tft.print(devParamName(trk, param - DEV_1_PARAM));
-                        else if(param >= DEV_FX_1_PARAM && param <= DEV_FX_4_PARAM && (fxInfo[trk] & IS_DEVICE))
+                        else if(param >= DEV_FX_1_PARAM && param <= DEV_FX_4_PARAM && ((fxInfo[trk] & IS_DEVICE) || (deviceInfo[trk] & HAS_LOOP_PAGE)))
                             tft.print(fxParamName(trk, param - DEV_FX_1_PARAM));
                         else 
                             tft.print(paramName[param]);
@@ -4491,6 +4556,11 @@ void printMasterToBuffer(char* buffer, uint16_t MenuId) //, bool pl = false, uin
                 sprintf(buffer, "%s %d", getPortName((MidiPort)(sel / 16)), (sel % 16) + 1);
             }
             break;
+        case SREC_SOURCE ...SREC_START:
+        case SESSION_START ...SESSION_LOOP:
+        case SESSION_DATE:
+            recPrint(buffer, MenuId);
+            break;
         case MIDI_PERFORM_EDIT:
             strcpy(buffer, midiEdit == PERFORM_EDIT_NOTE ? "NOTE" : midiEdit == PERFORM_EDIT_VEL ? "N+VEL" : "OFF"); // N+VEL: NOTE+VEL no cabe en la columna (48 px)
             break;
@@ -4511,6 +4581,9 @@ void printMasterToBuffer(char* buffer, uint16_t MenuId) //, bool pl = false, uin
         case FOLLOW_ON_TRACK_CHANGE:
             printBoolToBuffer(buffer, followOnTrackChange);
             break;             
+        case CURVE_DOT:
+            strcpy(buffer, curveDot ? "Dot" : "Stock");
+            break;
         case GLOBAL_PITCH:
             sprintf(buffer, "%.1f", (440.0 * newSampleRate) / 44100);
             {
@@ -5148,6 +5221,8 @@ const MenuListStyle* menuListStyle(uint16_t menuId)
     switch(menuId)
     {
         case FAVORITES_MENU:
+        case SAMPLE_REC_MENU:
+        case SESSION_MENU:
             return &favorites;
         case PROJECT_CONFIG:
             return &projectConfig;
@@ -6277,13 +6352,14 @@ void drawEnvelopeNode(int16_t x, int16_t y, uint16_t color)
 // Línea fina con nodos y guías; el tramo en edición va en Orange, como el nombre del parámetro. Los anchos siguen la raíz del tiempo,
 // con un mínimo por tramo, para que siempre se vea la forma completa y se pueda editar cada parte.
 FLASHMEM
-void printEnvelope(uint8_t attack, uint8_t decay, uint8_t sustain, uint8_t release, uint8_t envDelay, uint8_t expoLinear)
+void printEnvelope(uint8_t attack, uint8_t decay, uint8_t sustain, uint8_t release, uint8_t envDelay, uint8_t expoLinear, uint8_t loop)
 {
     const int16_t TOP = 21;
     const int16_t BASE = 64;
     const int16_t LEFT = 3;
     const int16_t RIGHT = 156;
-    const int16_t SUSTAIN_W = 28;
+    const bool freeRun = loop == EnvCore::FREE; // sin release
+    const int16_t SUSTAIN_W = freeRun ? 78 : loop != EnvCore::OFF ? 52 : 28;
     const int16_t MIN_W = 6;
 
     const int16_t section = selParam - DEV_1_PARAM;
@@ -6297,28 +6373,39 @@ void printEnvelope(uint8_t attack, uint8_t decay, uint8_t sustain, uint8_t relea
 
     // la forma solo cambia con los parámetros: no se recalcula en cada fotograma
     static int16_t delayX, attackX, decayX, sustainX, sustainY;
+    static uint8_t loopTop[3]; // la cima de cada vuelta de LOOP, en px desde decayX
     static bool cached = false;
-    static uint8_t cachedParams[6];
-    const uint8_t params[6] = {attack, decay, sustain, release, envDelay, expoLinear};
+    static uint8_t cachedParams[7];
+    const uint8_t params[7] = {attack, decay, sustain, release, envDelay, expoLinear, loop};
     if(!cached || memcmp(params, cachedParams, sizeof(params)) != 0)
     {
         const float delayPart = hasDelay ? sqrtf(decayTable[envDelay]) : 0.0f;
         const float attackPart = sqrtf(decayTable[attack]);
         const float decayPart = sqrtf(decayTable[decay]);
-        const float releasePart = sqrtf(decayTable[release]);
+        const float releasePart = freeRun ? 0.0f : sqrtf(decayTable[release]);
         const float free = RIGHT - LEFT - SUSTAIN_W - MIN_W * (hasDelay ? 4 : 3);
         const float scale = free / (delayPart + attackPart + decayPart + releasePart);
 
         delayX = LEFT + (hasDelay ? MIN_W + lroundf(delayPart * scale) : 0);
         attackX = delayX + MIN_W + lroundf(attackPart * scale);
         decayX = attackX + MIN_W + lroundf(decayPart * scale);
-        sustainX = decayX + SUSTAIN_W;
+        sustainX = freeRun ? RIGHT : decayX + SUSTAIN_W;
         sustainY = BASE - lroundf((float)(BASE - TOP) * sustain / 127.0f);
 
         const float expAmount = expoLinear / 127.0f;
         calcEnvelopeSegment(delayX, attackX, BASE, TOP, expAmount);
         calcEnvelopeSegment(attackX, decayX, TOP, sustainY, expAmount);
-        calcEnvelopeSegment(sustainX, RIGHT, sustainY, BASE, expAmount);
+        if(!freeRun) calcEnvelopeSegment(sustainX, RIGHT, sustainY, BASE, expAmount);
+        // LOOP: dos o tres vueltas en el sitio del sustain
+        for(int k = 0, n = loop == EnvCore::OFF ? 0 : loop + 1; k < n; k++)
+        {
+            const int16_t a = decayX + k * (sustainX - decayX) / n;
+            const int16_t b = decayX + (k + 1) * (sustainX - decayX) / n;
+            const int16_t top = a + 3 + lroundf((b - a - 6) * attackPart / (attackPart + decayPart));
+            loopTop[k] = top - decayX;
+            calcEnvelopeSegment(a, top, sustainY, TOP, expAmount);
+            calcEnvelopeSegment(top, b, TOP, sustainY, expAmount);
+        }
 
         memcpy(cachedParams, params, sizeof(params));
         cached = true;
@@ -6332,15 +6419,48 @@ void printEnvelope(uint8_t attack, uint8_t decay, uint8_t sustain, uint8_t relea
     if(hasDelay) tft.drawFastHLine(LEFT, BASE, delayX - LEFT + 1, editDelay ? Orange : Cyan);
     drawEnvelopeSegment(delayX, attackX, editAttack ? Orange : Cyan);
     drawEnvelopeSegment(attackX, decayX, editDecay ? Orange : Cyan);
-    tft.drawFastHLine(decayX, sustainY, SUSTAIN_W + 1, editSustain ? Orange : Cyan);
-    drawEnvelopeSegment(sustainX, RIGHT, editRelease ? Orange : Cyan);
+    if(loop == EnvCore::OFF) tft.drawFastHLine(decayX, sustainY, SUSTAIN_W + 1, editSustain ? Orange : Cyan);
+    else
+    {
+        for(int16_t x = decayX; x <= sustainX; x += 3) tft.drawPixel(x, sustainY, editSustain ? Orange : DarkGrey);
+        drawEnvelopeSegment(decayX, sustainX, Green);
+    }
+    if(!freeRun) drawEnvelopeSegment(sustainX, RIGHT, editRelease ? Orange : Cyan);
 
     drawEnvelopeNode(LEFT, BASE, (editDelay || (editAttack && !hasDelay)) ? Orange : Cyan);
     if(hasDelay) drawEnvelopeNode(delayX, BASE, (editDelay || editAttack) ? Orange : Cyan);
     drawEnvelopeNode(attackX, TOP, (editAttack || editDecay) ? Orange : Cyan);
     drawEnvelopeNode(decayX, sustainY, (editDecay || editSustain) ? Orange : Cyan);
-    drawEnvelopeNode(sustainX, sustainY, (editSustain || editRelease) ? Orange : Cyan);
-    drawEnvelopeNode(RIGHT, BASE, editRelease ? Orange : Cyan);
+    drawEnvelopeNode(sustainX, sustainY, (editSustain || (editRelease && !freeRun)) ? Orange : Cyan);
+    if(!freeRun) drawEnvelopeNode(RIGHT, BASE, editRelease ? Orange : Cyan);
+
+    // el punto: por dónde va la envolvente que suena
+    if(!curveDot) return;
+    float passed;
+    uint8_t round;
+    int16_t x0, x1;
+    switch(static_cast<const Envelope*>(waves[selTrack])->stage(passed, round))
+    {
+        case EnvCore::DELAY:   x0 = LEFT;     x1 = delayX;  break;
+        case EnvCore::ATTACK:  x0 = delayX;   x1 = attackX; break;
+        case EnvCore::DECAY:   x0 = attackX;  x1 = decayX;  break;
+        case EnvCore::RELEASE: x0 = sustainX; x1 = RIGHT;   break;
+        case EnvCore::SUSTAIN: x0 = x1 = (decayX + sustainX) / 2; break; // espera al final de la nota
+        default: return;
+    }
+    const bool attacking = x0 == delayX && x1 == attackX;
+    if(round > 0 && loop != EnvCore::OFF && (attacking || x0 == attackX))
+    {
+        const uint8_t n = loop + 1;
+        const uint8_t k = (round - 1) % n;
+        const int16_t top = decayX + loopTop[k];
+        x0 = attacking ? decayX + k * (sustainX - decayX) / n : top;
+        x1 = attacking ? top : decayX + (k + 1) * (sustainX - decayX) / n;
+    }
+    const int16_t x = x0 + lroundf((x1 - x0) * passed);
+    const bool flat = x < delayX;                                             // en el DELAY
+    const bool held = loop == EnvCore::OFF && x > decayX && x < sustainX;     // en el SUSTAIN
+    drawPlayDot(x, flat ? BASE : held ? sustainY : envelopeCurveY[x]);
 }
 
 FLASHMEM
@@ -7061,7 +7181,7 @@ void printDevice() // patalla dividida en 4
     uint8_t deviceId = chan[selTrack].device;
     
     uint8_t devParam; // esto será útil para después...
-    if(!(fxInfo[selTrack] & IS_DEVICE)) 
+    if(!(fxInfo[selTrack] & IS_DEVICE) && !(deviceInfo[selTrack] & HAS_LOOP_PAGE)) 
     {
         selPage = constrain(selPage, 0, 1);
         pages = 1;
@@ -7081,7 +7201,8 @@ void printDevice() // patalla dividida en 4
                 liveValue(selTrack, Envelope::param_::sustain),
                 liveValue(selTrack, Envelope::param_::release),
                 liveValue(selTrack, Envelope::param_::envDelay),
-                liveValue(selTrack, Envelope::param_::expoLinear)
+                liveValue(selTrack, Envelope::param_::expoLinear),
+                liveValue(selTrack, TRKSCN_DEV_FX_1) // LOOP
             );
         }
         else if (chan[selTrack].device  == SAMPLE_PLAYER_MELODIC)
@@ -7148,7 +7269,7 @@ void printDevice() // patalla dividida en 4
             x = 160 - w;
         y = DISPLAY_OFFSET + 53 + (i / 2 * h);
         
-        devParam = i + (selPage * 4 * !isFx);
+        devParam = isFx ? i : devPageParam(selTrack, i + selPage * 4);
         uint16_t color = Green;
         bool stepVal = false;
         uint8_t mode = 0;
@@ -7156,6 +7277,7 @@ void printDevice() // patalla dividida en 4
         {
             if(devParamName(selTrack, devParam)[0] == ' ') continue;
             val = trkScn[selTrack][devParam];
+            if(deviceId == CV_RECORDER && devParam == CvRecorder::param_::rec) val = cvRecState(selTrack) != 0;
             maxVal_ = devMaxVar(selTrack, devParam);
             param = devParam + DEV_1_PARAM;
             if((maxVal_ == 126 && !(deviceId == SAMPLE_PLAYER && devParam == 3)) 
@@ -7202,7 +7324,7 @@ void printDevice() // patalla dividida en 4
         {
             // FM: el valor va sobre su osciloscopio, que ocupa media pantalla
             const bool fm = !isFx && chan[selTrack].device == FM_SYNTH;
-            if(popUpTimer < devicePopUp)
+            if(popUpTimer < devicePopUp && !(isFx && (deviceInfo[selTrack] & HAS_LOOP_PAGE))) // LOOP: siempre a la vista, más abajo
             {
                 tft.setCursor(fm ? 38 : 80, DISPLAY_OFFSET + 10, true);
                 tft.setTextColor(Orange, Black);
@@ -7281,6 +7403,15 @@ void printDevice() // patalla dividida en 4
         tft.print(devParamName(selTrack, devParam));
         else
         tft.print(fxParamName(selTrack, devParam));
+
+        // LOOP de ENVELOPE: su modo, a la derecha de la barra
+        if(isFx && (deviceInfo[selTrack] & HAS_LOOP_PAGE))
+        {
+            printDevFxParamToBuffer(buffer, selTrack, devParam);
+            tft.setTextColor(stepVal ? Cyan : White);
+            tft.setCursor(122, y + 19, true);
+            tft.print(buffer);
+        }
         
     }    
 

@@ -137,7 +137,9 @@ void computerLink() {
     computerLinkExitArmed = false;
     // el loop se queda parado mientras dura: sin stop el reloj se pondría al día de golpe al salir,
     // las notas quedarían colgadas y los SD players se quedarían sin datos a mitad de un sample
+    if(recUsbBusy()) return;
     if(seq.playIng) seq.stop();
+    recFinishSaving();
     FileManager::enterFileManagerMode(
     []() { printMsg("Computer link", false); },  // onEnter
     []() { updateSamples(); },                    // onExit
@@ -897,6 +899,7 @@ void drawCoreLeds()
             bitWrite(coreLeds, BUTT_PROJECT_R, blink);
             bitSet(coreLeds, BUTT_GLOBAL_R);
             break;
+        case SAMPLE_REC_MENU:
         case DEVICE_SETTINGS: // ok!
             bitWrite(coreLeds, BUTT_DEVICE_R, blink);
             bitSet(coreLeds, BUTT_GLOBAL_R);
@@ -915,6 +918,7 @@ void drawCoreLeds()
             bitWrite(coreLeds, BUTT_TEMPO_R, blink);
             break;
 
+        case SESSION_MENU:
         case PROJECT_MENU: // ...CLEAR_PROJECT:
             bitSet(coreLeds, BUTT_PROJECT_G);
             break;
@@ -1094,6 +1098,8 @@ static bool deviceConfigItemShown(uint16_t id)
             return ((deviceInfo[selTrack] | fxInfo[selTrack]) & IS_PSRAM_SAMPLER) != 0;
         case WAVETABLE_LOAD:
             return chan[selTrack].device == WAVETABLE;   // getInfo() no tiene un flag para esto
+        case SAMPLE_REC_MENU:
+            return (deviceInfo[selTrack] & IS_PSRAM_SAMPLER) != 0 || chan[selTrack].device == SAMPLE_PLAYER;
         default:
             return true;
     }
@@ -1152,7 +1158,7 @@ static void refreshDeviceConfigItems(MenuItem* list, bool keepSelection)
 static bool browserFromDevice = false;
 
 // GLOBAL CONFIG y su lista Favorites: al salir de ellas se guardan las opciones en la EEPROM
-static inline bool isOptionsList(uint16_t id) { return id == OPTIONS || id == FAVORITES_MENU; }
+static inline bool isOptionsList(uint16_t id) { return id == OPTIONS || id == FAVORITES_MENU || id == SESSION_MENU; }
 
 FLASHMEM
 void setMenu(uint8_t newMenu, bool callBack)
@@ -1444,7 +1450,7 @@ uint8_t plockParamOf(uint8_t encId)
     {
         case DEVICE_MENU:
             if(!(deviceInfo[selTrack] & IS_DEVICE)) return NO_PARAM;
-            return encId + DEV_1_PARAM + (selPage * 4);
+            return DEV_1_PARAM + devPageParam(selTrack, encId + selPage * 4);
         case MIXER_MENU:
         {
             static const uint8_t mixParam[4] = { MIXER_SEND2_PARAM, MIXER_SEND1_PARAM, MIXER_PAN_PARAM, MIXER_VOL_PARAM };
@@ -1758,6 +1764,12 @@ static void changeSampleBank(int8_t dir)
 // la abre directamente; y en ella SELECT marca varios samples: SELECT + girar el encoder 1, un rango; SELECT + click,
 // uno suelto. Sin SELECT todo es como en el firmware oficial. Un click carga lo marcado: desde SAMPLE POOL, a partir del
 // slot elegido; desde DEVICE, en los slots libres. Sin marcas, el sample del cursor en el slot actual.
+void recDateEdit(int8_t amount, bool months);   // SESSION REC > Date: recorder.h
+void cvRecSwitch(uint8_t t, bool on);        // REC of the CV Recorder: cvRecorder.h
+uint8_t cvRecState(uint8_t t);              // 0 = off, 1 = waiting for the bar
+void recEdit(uint16_t id, int8_t amount);    // Sample REC and Session REC: recorder.h
+void recSampleReplace();
+void recSessionStart();
 extern uint16_t keyStepRef;             // más abajo: teclas del grid con un step pulsado
 
 FLASHMEM
@@ -1826,13 +1838,15 @@ static void browserExit()
 }
 
 FLASHMEM
-static void stopTrackSampler()
+static void stopSampler(uint8_t t)
 {
-    if(chan[selTrack].device == SAMPLE_PLAYER_MELODIC) static_cast<samplePlayerMelodic*>(waves[selTrack])->wave.stop();
-    else if(chan[selTrack].device == SLICER) static_cast<loopPlayer*>(waves[selTrack])->wave.stop();
-    else if(chan[selTrack].device == LOOP_PLAYER) static_cast<WarpLoop*>(waves[selTrack])->wave.stop();
-    else static_cast<samplePlayerGranular*>(waves[selTrack])->wave.stop();
+    if(chan[t].device == SAMPLE_PLAYER_MELODIC) static_cast<samplePlayerMelodic*>(waves[t])->wave.stop();
+    else if(chan[t].device == SLICER) static_cast<loopPlayer*>(waves[t])->wave.stop();
+    else if(chan[t].device == LOOP_PLAYER) static_cast<WarpLoop*>(waves[t])->wave.stop();
+    else static_cast<samplePlayerGranular*>(waves[t])->wave.stop();
 }
+FLASHMEM
+static void stopTrackSampler() { stopSampler(selTrack); }
 
 // si no cabe en la memoria, el slot se queda con el sample que tenía
 FLASHMEM
@@ -3946,9 +3960,14 @@ void mainEdit(uint8_t encId, int8_t rawAmount, int8_t amount, uint8_t menuId)
             {
                 if(selPage < 2)
                 {
-                    const uint8_t devParam = encId + (selPage * 4);
+                    const uint8_t devParam = devPageParam(selTrack, encId + selPage * 4);
                     if(devParamName(selTrack, devParam)[0] == ' ') return; // hueco: no editar valores ocultos
-                    selParam = DEV_1_PARAM + encId + (selPage * 4);
+                    selParam = DEV_1_PARAM + devParam;
+                    if(chan[selTrack].device == CV_RECORDER && devParam == CvRecorder::param_::rec)
+                    {
+                        cvRecSwitch(selTrack, rawAmount > 0);   // a state, not a value of the project
+                        break;
+                    }
                     // FM: MODE con el encoder pulsado salta de onda en onda (mismo algoritmo y mismo LPG)
                     if(chan[selTrack].device == FM_SYNTH && devParam == FmSynth::param_::mode && buttonRef[ENC_SELECT - encId] == true)
                         amount = rawAmount * 16;
@@ -3980,8 +3999,9 @@ void mainEdit(uint8_t encId, int8_t rawAmount, int8_t amount, uint8_t menuId)
                         chan[selTrack].scn[selScene].fxParams[devFxParam] =
                             editParam(chan[selTrack].scn[selScene].fxParams[devFxParam], amount, max_);
                         //update antes de setParam:
+                        if(deviceInfo[selTrack] & HAS_LOOP_PAGE) chan[selTrack].scn[selScene].fxParams[1] = LOOP_MARK;
                         updateScene(selParam - DEV_1_PARAM);
-                        if(fxInfo[selTrack] & IS_DEVICE)
+                        if((fxInfo[selTrack] & IS_DEVICE) || (deviceInfo[selTrack] & HAS_LOOP_PAGE))
                         {
                             // calcMod pertenece a sequencer...real time setParam:
                             uint8_t val1 = seq.calcMod(selTrack, selParam, trkScn[selTrack][parTrkScn[selParam]]);
@@ -4864,6 +4884,9 @@ void mainEdit(uint8_t encId, int8_t rawAmount, int8_t amount, uint8_t menuId)
             midiEdit = constrain(midiEdit + rawAmount, PERFORM_EDIT_OFF, PERFORM_EDIT_VEL);
             globalEdit = true;
             break;
+        case SREC_SOURCE ...SREC_TARGET:
+            recEdit(menuId, rawAmount);
+            break;
         case CHORDS_MIDI_CHANNEL: // 1-16 = canal en cualquier puerto; luego puerto x 16 + canal (pulsado salta de 16 en 16)
             if(amount == 12) amount = 16;
             else if(amount == -12) amount = -16;
@@ -5049,6 +5072,13 @@ void mainEdit(uint8_t encId, int8_t rawAmount, int8_t amount, uint8_t menuId)
             break;
         case EUCLID_DEFAULT: // modo del euclidiano de los proyectos nuevos (EEPROM)
             euclDefaultMask = !euclDefaultMask;
+            globalEdit = true;
+            break;
+        case SESSION_DATE: // pulsado y girando, de mes en mes
+            recDateEdit(rawAmount, amount == 12 || amount == -12);
+            break;
+        case CURVE_DOT:
+            curveDot = !curveDot;
             globalEdit = true;
             break;
         case FAV_FIRST ...FAV_LAST: // pulsado y girando, de 10 en 10
@@ -5511,10 +5541,10 @@ static void menuEnter()
     setMenu(DUMB_MENU);
 }
 
-// ---- Padbangers Shortcuts: long press on mode buttons, SHIFT + turning core encoders ----------------------------
-// Holding MIXER, PROJECT, TRACK or DEVICE for SHORTCUT_HOLD ms opens a page that otherwise takes several steps.
+// ---- Padbangers Firmware: long press on mode buttons, SHIFT + turning core encoders ----------------------------
+// Holding MIXER, PROJECT, TRACK, DEVICE, REC or SHIFT + REC for SHORTCUT_HOLD ms opens a page that otherwise takes several steps.
 // The short press still acts at once, as before; the shortcut follows if the button is still held.
-// It only counts if nothing else was held when the button went down, and any other input while holding cancels it
+// It only counts if nothing else (but SHIFT, for REC) was held when the button went down, and any other input while holding cancels it
 // (processUI).
 // GLOBAL CONFIG > Favorites gives each core encoder two pages: SHIFT + turn left and SHIFT + turn right (favPages,
 // MenuSystem.h). The official firmware does not use SHIFT when these encoders turn. SHIFT + click is NOT touched
@@ -5534,6 +5564,15 @@ static bool shortcutOthersHeld(uint8_t id)
     return false;
 }
 
+// Only with SESSION_REC (eepromManager.h): without it recShiftWaits stays false and SHIFT + REC acts at once, as in the official firmware.
+// SHIFT + REC: the press alone does nothing, so that the long press does not record into the pattern. Let go before it,
+// or with any other input, live recording is switched as in the official firmware (shortcutRecNow)
+static bool recShiftWaits = false;
+static bool recPressNow = false;
+static void shortcutRecNow();
+static uint8_t recBackTo = DUMB_MENU;           // page from which the long press opened Sample REC or Session REC
+static bool recBackSpecial = false;
+
 // called from processUI() for every input, before it is handled
 FLASHMEM
 static void shortcutArm(uint8_t id, bool state, bool isEncoder)
@@ -5546,8 +5585,22 @@ static void shortcutArm(uint8_t id, bool state, bool isEncoder)
         case BUTT_PROJECT:
         case BUTT_TRACK:
         case BUTT_DEVICE:
+#if !SESSION_REC
+        case BUTT_REC:
+#endif
             if(!shortcutOthersHeld(id)) shortcutHold = id;
             break;
+#if SESSION_REC
+        case BUTT_REC:                          // alone or with SHIFT
+        {
+            const bool shift = buttonRef[BUTT_SHIFT];
+            buttonRef[BUTT_SHIFT] = false;
+            if(!shortcutOthersHeld(id)) shortcutHold = id;
+            buttonRef[BUTT_SHIFT] = shift;
+            recShiftWaits = shift && shortcutHold == id && !recPressNow;
+            break;
+        }
+#endif
     }
 }
 
@@ -5610,6 +5663,7 @@ static void favOpen(uint8_t index)
             break;
         case SAMPLE_LOADER:         // only if the device of the track uses them
         case WAVETABLE_LOAD:
+        case SAMPLE_REC_MENU:
             if(masterSelect || !deviceConfigItemShown(fav.id))
             {
                 printMsg("Not on this track", false);
@@ -5658,6 +5712,28 @@ static bool shortcutDialogOpen()
     return messageOn == YES_NO_MESSAGE || messageOn == BACKUP_MESSAGE || messageOn == ALERT_MESSAGE;
 }
 
+// opens the page; on the page already, goes back to where it was opened
+FLASHMEM __attribute__((noinline))
+static void shortcutRecPage(uint8_t page)
+{
+    const MenuItem* list = menu.getCurrentMenu();
+    if(list != nullptr && list->id == page)
+    {
+        if(recBackTo == DUMB_MENU) setMenu(DEVICE_MENU, true);
+        else setMenu(recBackTo, recBackSpecial);
+        recBackTo = DUMB_MENU;
+        return;
+    }
+    if(list == nullptr || (list->id != SAMPLE_REC_MENU && list->id != SESSION_MENU))
+    {
+        // a line of a list, or a page that a button opens; the others need what was chosen before them: DEVICE instead
+        const bool own = selMenu == DEVICE_MENU || selMenu == MIXER_MENU || selMenu == MACRO_MENU;
+        recBackTo = (own || !specialUi) ? selMenu : (uint8_t)DEVICE_MENU;
+        recBackSpecial = own || specialUi;
+    }
+    setMenu(page);
+}
+
 // noinline: keeps this UI code in flash (otherwise it is inlined into readUserInputs, in ITCM)
 FLASHMEM __attribute__((noinline))
 static void shortcutFire()
@@ -5665,6 +5741,7 @@ static void shortcutFire()
     const uint8_t hold = shortcutHold;
     shortcutHold = 0;
     if(shortcutDialogOpen()) return;
+    if(recShiftWaits && !buttonRef[BUTT_SHIFT]) { shortcutRecNow(); shortcutHold = 0; return; }   // SHIFT let go: a short press
     displayNeedsUpdate = true;   // before opening: a message shown on the way turns it off, as in processUI()
     controlNeedsUpdate = true;
     switch(hold)
@@ -5681,6 +5758,10 @@ static void shortcutFire()
         case BUTT_DEVICE:
             setMenu(DEVICE_SETTINGS);
             break;
+        case BUTT_REC:                          // the keyboard of a held REC goes on, only the screen changes
+            shortcutRecPage(recShiftWaits ? SESSION_MENU : SAMPLE_REC_MENU);
+            recShiftWaits = false;
+            break;
     }
 }
 
@@ -5691,7 +5772,7 @@ static inline void shortcutCheck(uint8_t id, bool held)
     if(!held) { shortcutHold = 0; return; }
     if(buttonTimer[id] >= SHORTCUT_HOLD) shortcutFire();
 }
-// ---- end Padbangers Shortcuts ----------------------------------------------------------------------------------
+// ---- end Padbangers Firmware ----------------------------------------------------------------------------------
 
 // mirar si usamos selStep o actStep y cosas así...
 // Botones de modo (TRACK, PATTERN, STEP, FILL, MUTE): mantenidos cambian el controller y al soltarlos
@@ -5725,18 +5806,37 @@ void bankHoldService()
 }
 #endif
 
+void processUI(uint8_t buttonId, int8_t val, bool isEncoder);
+
+// the press of SHIFT + REC that was waiting for its long press
+FLASHMEM __attribute__((noinline))
+static void shortcutRecNow()
+{
+    recShiftWaits = false;
+    if(shortcutDialogOpen()) return;
+    const bool shift = buttonRef[BUTT_SHIFT], rec = buttonRef[BUTT_REC];
+    buttonRef[BUTT_SHIFT] = buttonRef[BUTT_REC] = true;
+    recPressNow = true;
+    processUI(BUTT_REC, 1, false);
+    recPressNow = false;
+    buttonRef[BUTT_SHIFT] = shift;
+    buttonRef[BUTT_REC] = rec;
+}
+
 FLASHMEM
 void processUI(uint8_t buttonId, int8_t val, bool isEncoder = false)
 {
     bool state = (val > 0);
+    if(recShiftWaits) shortcutRecNow();   // Padbangers: a short SHIFT + REC, or another input while it is held
     // cualquier entrada (core, controller, encoders, respuestas SÍ/NO) puede cambiar los LEDs del controller;
     // el loop los repinta como mucho cada BUTT_LED_REFRESH
     controlNeedsUpdate = true;
 
-    // Padbangers Shortcuts: any input cancels a pending long press; a mode button may start one
+    // Padbangers Firmware: any input cancels a pending long press; a mode button may start one
     // (not while a dialog takes the input)
     shortcutArm(buttonId, state && messageOn != ALERT_MESSAGE && messageOn != YES_NO_MESSAGE
         && messageOn != BACKUP_MESSAGE, isEncoder);
+    if(recShiftWaits) return;
 
     // cartel de error: lo cierra cualquier botón, y esa pulsación no hace nada más
     if(messageOn == ALERT_MESSAGE)
@@ -6104,7 +6204,7 @@ void processUI(uint8_t buttonId, int8_t val, bool isEncoder = false)
                     if(deviceAddPress()) break; // segundo click sin device: abre Select Device
                     selPage++;
                     if(selPage == 1 && (devParamName(selTrack, 4)[0] == ' ')) selPage = 2;
-                    if(selPage == 2 + ((fxInfo[selTrack] & IS_DEVICE) != 0)) selPage = 0;          
+                    if(selPage == 2 + ((fxInfo[selTrack] & IS_DEVICE) || (deviceInfo[selTrack] & HAS_LOOP_PAGE))) selPage = 0;          
                 }
                 else 
                 {
@@ -7701,10 +7801,12 @@ void processUI(uint8_t buttonId, int8_t val, bool isEncoder = false)
                 break;
             case MAKE_BACKUP:
                 seq.stop();
+                recFinishSaving();
                 backupToUSB();
                 break;
             case RESTORE_BACKUP:
                 seq.stop();
+                recFinishSaving();
                 restoreFromUSB();
                 break;
             case CV_IN_CALIBRATION_2:
@@ -7740,6 +7842,12 @@ void processUI(uint8_t buttonId, int8_t val, bool isEncoder = false)
                 break;
             case SAMPLES_ON_MICROSD_2:   // "Overwrite slots?"
                 loadMarkedSamples(true);
+                break;
+            case SREC_START:             // "All slots full. Replace slot?"
+                recSampleReplace();
+                break;
+            case SESSION_START:          // "This will interrupt the audio, continue?"
+                recSessionStart();
                 break;
             case WAVETABLE_LOAD:   // "Load before leave?": se queda la tabla que suena y sale a donde iba
             {
@@ -7978,10 +8086,12 @@ void readUserInputs()
                 processUI(buttonId, readState_);
             }
             else if(browserClick && buttonId == ENC_SELECT) openSampleBrowser();   // SELECT + click (Padbangers)
-            else shortcutCheck(buttonId, false);   // released: no long press (Padbangers Shortcuts)
+            else shortcutCheck(buttonId, false);   // released: no long press (Padbangers Firmware)
         }
-        else shortcutCheck(buttonId, readState_);  // still held: long press? (Padbangers Shortcuts)
+        else shortcutCheck(buttonId, readState_);  // still held: long press? (Padbangers Firmware)
     }
+    // REC is on the control panel: it only reports changes (Padbangers Firmware)
+    if(shortcutHold == BUTT_REC) shortcutCheck(BUTT_REC, buttonRef[BUTT_REC]);
 
     // funcion para leer botones del core:
     buttonId ++;

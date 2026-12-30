@@ -47,6 +47,7 @@ SECTIONS
 		*libc.a:*dtoa*.o(.text*)
 		*libc.a:*-qsort.o(.text*) /* solo ordena la lista de WAV del pendrive (sampleManagerUsb.h) */
 		*Formatter.cpp.o(.text*) /* formateadores de SdFat y USBHost: el Ark no formatea */
+		*sm_realloc*.o(.text*) /* PSRAM realloc: only Sample REC uses it, once per recording */
 		*MassStorageDriver.cpp.o(.text*) /* driver de pendrive (USBHost): backups y sample manager, no audio ni MIDI */
 		. = ALIGN(4);
 	} > FLASH

@@ -2,6 +2,7 @@
 #define voice_h 1
 #include <Audio.h>
 
+#include "coreFlash.h"
 #include "SimplePlayback.h"
 #include "acid.h"
 #include "synth_dc_exponential.h"
@@ -9,6 +10,7 @@
 #include "synth_fm4.h"
 #include "synth_texture.h"
 #include "synth_loop.h"
+#include "effect_loopenv.h"
 #include "synth_modalvoice.h"
 #include "synth_vosim.h"
 #include "AudioSynthBassDrum.h"
@@ -41,6 +43,7 @@ constexpr uint16_t NO_SCOPE         = 1 << 11; // sin osciloscopio de device
 constexpr uint16_t DIRECT_PLOCKS    = 1 << 12; // los plocks van a setParam sin esperar al noteOn
 constexpr uint16_t ASSIGN_OUTPUT    = 1 << 13; // al crearlo se abre el menú de salida física
 constexpr uint16_t IS_RAW           = 1 << 14; // sin vca (suena sin notas): el mute corta su salida con mute__
+constexpr uint16_t HAS_LOOP_PAGE    = 1 << 15; // ENVELOPE: LOOP en la tercera página, en el sitio del primer param del FX (loop__)
 
 class SynthVoice
 {
@@ -62,6 +65,7 @@ class SynthVoice
       vel2vol__ = 15,
       mute__ = 16,     // solo devices IS_RAW: 1 = salida cortada (track en mute), 0 = suena
       reload__ = 17,   // samplers: el sample pool ha cargado un sample en el slot val
+      loop__ = 18,     // solo devices HAS_LOOP_PAGE: OFF, GATE, FREE
     };
 
     virtual ~SynthVoice(){};
@@ -1780,6 +1784,7 @@ class Envelope final : public SynthVoice
     AudioSynthWaveformDc dcOffset; 
     AudioEffectExpEnvelope env;
     AudioEffectEnvelope envLin;
+    AudioEffectLoopEnvelope loopEnv; // con LOOP o con CONT, en lugar de las otras dos (ver coreNeeded)
     AudioMixer4 mix; 
     AudioSampleCapture capture;
 
@@ -1791,8 +1796,26 @@ class Envelope final : public SynthVoice
     AudioConnection cord4;
     AudioConnection cord5;
     AudioConnection cord6;
-    float expRatio;
-    float linRatio;
+    AudioConnection cord7;
+    AudioConnection cord8;
+    float expRatio = 0.0f;
+    float linRatio = 1.0f;
+    uint8_t channel = 0;
+    uint8_t loopMode = EnvCore::OFF;
+    bool coreOn = false;
+
+    // si un parámetro tiene modulación CONT
+    bool contOn(uint8_t p) const
+    {
+      const auto& mod = chan[channel].mod;
+      return bitRead(mod.contModControl, p) && mod.p[DEV_1_PARAM + p].source != NO_MODSOURCE && mod.p[DEV_1_PARAM + p].amount != 0;
+    }
+
+    // las envolventes de siempre no pueden repetirse ni cambiar a mitad: sin LOOP ni CONT suenan ellas, sin cambios
+    bool coreNeeded() const
+    {
+      return loopMode != EnvCore::OFF || contOn(attack) || contOn(decay) || contOn(sustain) || contOn(release) || contOn(expoLinear);
+    }
 
   public:
     ~Envelope();
@@ -1805,9 +1828,12 @@ class Envelope final : public SynthVoice
       (void)MIDInote;
       (void)MIDIvel;
       (void)slide;
-      env.noteOn();
-      envLin.noteOn();
+      startNote();
     }
+
+    void startNote();
+    EnvCore::State stage(float& passed, uint8_t& round) const;   // dónde va la que suena, para el punto de la pantalla
+    void stopLoop();   // stop y mute (stopSdOneShots): FREE sigue sin nota
 
     enum param_
     {
@@ -1828,34 +1854,50 @@ class Envelope final : public SynthVoice
         case attack:
           env.attack(decayTable[val]);
           envLin.attack(decayTable[val]);
+          loopEnv.core.attack(decayTable[val]);
           break;
         case decay:
           env.decay(decayTable[val]);
           envLin.decay(decayTable[val]);
+          loopEnv.core.decay(decayTable[val]);
           break;
         case sustain:
           env.sustain(val * (1.0f / 127.0f));
           envLin.sustain(val * (1.0f / 127.0f));
+          loopEnv.core.sustain(val * (1.0f / 127.0f));
           break;
         case release:
           env.release(decayTable[val]);
           envLin.release(decayTable[val]);
+          loopEnv.core.release(decayTable[val]);
           break;
         case amplitude:
-          dc.amplitude((127 - 2 * val) * (1.0f / 127.0f));
+          // CONT: 10 ms de un valor al siguiente, para que no haya escalones
+          dc.amplitude((127 - 2 * val) * (1.0f / 127.0f), contOn(amplitude) ? 10.0f : 0.0f);
           break;
         case offset:
-          dcOffset.amplitude(map(val, 0, 126, 100, -100) / 100.0f);
+          dcOffset.amplitude(map(val, 0, 126, 100, -100) / 100.0f, contOn(offset) ? 10.0f : 0.0f);
           break;
         case expoLinear:
           expRatio = val * (1.0f / 127.0f);
           linRatio = 1.0f - expRatio;
           mix.gain(0, expRatio);
           mix.gain(2, linRatio);
+          loopEnv.core.curve(expRatio);
           break;
         case envDelay:
           env.delay(decayTable[val]);
           envLin.delay(decayTable[val]);
+          loopEnv.core.delay(decayTable[val]);
+          break;
+        case loop__:
+          loopMode = min(val, EnvCore::MODES - 1);
+          __disable_irq();
+          loopEnv.core.mode(loopMode);
+          __enable_irq();
+          break;
+        case track__:
+          channel = val;
           break;
       }
     }
@@ -1865,9 +1907,16 @@ class Envelope final : public SynthVoice
     void noteOff(){
       env.noteOff();
       envLin.noteOff();
+      if(coreOn)
+      {
+        __disable_irq();
+        loopEnv.core.noteOff();
+        __enable_irq();
+      }
     };
     bool isPlaying(void) {return true;};
-    uint16_t getInfo() const override { return IS_DEVICE | NEEDS_NOTES | IS_CV | NO_SCOPE | ASSIGN_OUTPUT; }
+    uint16_t getInfo() const override { return IS_DEVICE | NEEDS_NOTES | IS_CV | NO_SCOPE | ASSIGN_OUTPUT | HAS_LOOP_PAGE; }
+    uint8_t getConstModParams() const override { return 0b01111111; } // CONT en todos menos DELAY, que solo cuenta al empezar
 
     virtual int8_t getVal() const override {return capture.getLastSampleInt8();}
 
@@ -1879,12 +1928,69 @@ cord2(env, 0, mix, 0),
 cord3(dcOffset, 0, mix, 1),
 cord4(envLin, 0, mix, 2),
 cord5(dc, 0, envLin, 0),
-cord6(mix, 0, capture, 0)
+cord6(mix, 0, capture, 0),
+cord7(dc, 0, loopEnv, 0),
+cord8(loopEnv, 0, mix, 3)
 {
   env.hold(0.0);
   envLin.hold(0.0);
   // esto es xq no sonaba si no se le asignaba una salida...
   env.setClanActive(true);
+}
+
+FLASHMEM void Envelope::startNote()
+{
+  __disable_irq();
+  if(coreNeeded())
+  {
+    // sigue desde donde estuvieran las otras dos
+    loopEnv.core.noteOn(coreOn ? 0.0f : env.getGain() * expRatio + envLin.getGain() * linRatio);
+    if(!coreOn)
+    {
+      coreOn = true;
+      envLin.close();   // al final: los close() vuelven a activar las interrupciones
+      env.close();
+    }
+    __enable_irq();
+    return;
+  }
+  if(coreOn)
+  {
+    coreOn = false;
+    loopEnv.core.fadeOut();
+  }
+  __enable_irq();
+  env.noteOn();
+  envLin.noteOn();
+}
+
+FLASHMEM EnvCore::State Envelope::stage(float& passed, uint8_t& round) const
+{
+  round = 0;
+  EnvCore::State state;
+  __disable_irq();
+  if(coreOn)
+  {
+    state = loopEnv.core.getState();
+    passed = loopEnv.core.progress();
+    round = loopEnv.core.round();
+  }
+  else
+  {
+    // las dos van a la par, pero la lineal no pasa de 12 s por tramo: manda la que más pesa en la mezcla
+    static const EnvCore::State states[8] PROGMEM = {EnvCore::IDLE, EnvCore::DELAY, EnvCore::ATTACK, EnvCore::DECAY,
+      EnvCore::DECAY, EnvCore::SUSTAIN, EnvCore::RELEASE, EnvCore::FADE};
+    state = states[(expRatio >= 0.5f ? env.stage(passed) : envLin.stage(passed)) & 7];
+  }
+  __enable_irq();
+  return state;
+}
+
+FLASHMEM void Envelope::stopLoop()
+{
+  __disable_irq();
+  loopEnv.core.stop();
+  __enable_irq();
 }
 
 FLASHMEM Envelope::~Envelope(){DEVICE_DESTRUCTOR;}
@@ -1918,6 +2024,8 @@ FLASHMEM modData2 Envelope::defParamSet(uint8_t track, uint8_t param)
   return result;
 }
 
+void cvRecorderNew();   // cvRecorder.h
+
 class CvRecorder final : public SynthVoice
 {
     AudioSynthWaveformDc dc; 
@@ -1934,7 +2042,8 @@ class CvRecorder final : public SynthVoice
     uint8_t rangeFive;
     uint8_t output = 0;
     uint8_t outputCC = 0;
-    uint8_t outCcPort = 0;
+    bool internal = false;  // OUT = a track: the CV output stays at 0 V
+    int8_t internalVal = 0; // what the other tracks can use as a modulation source
 
   public:
     ~CvRecorder();
@@ -1956,10 +2065,14 @@ class CvRecorder final : public SynthVoice
       mode, // selw on/off
       inputRange,
       midiCcOut,
-      ccOutPort,
+      // Padbangers (cvRecorder.h). In older projects they are 0, as if they did not exist
+      gateIn,     // OFF, CV A to F
+      barMode,    // 1, 2, 4 BARS, FREE
+      rec,        // not a saved value: always 0 here
+      out,        // EXT, track 1 to 16
     };
 
-    void setParam(uint8_t param, uint8_t val)
+    CORE_FLASH void setParam(uint8_t param, uint8_t val)     // in flash: once per tic at most
     {
       switch(param)
       {
@@ -1975,6 +2088,13 @@ class CvRecorder final : public SynthVoice
           break;
         case midiCcOut:
           outputCC = constrain(val, 0, 128);
+          break;
+        case out:
+          if(internal != (val != 0))
+          {
+            internal = val != 0;
+            if(internal) dc.amplitude(calibZero[output] * (1.0f / 32767.0f));
+          }
           break;
 
         case update__:
@@ -1993,8 +2113,11 @@ class CvRecorder final : public SynthVoice
             }
             note_ = quantize(note_, projectScale[chan[channel].followProjectScale]);
           }
-          dc.amplitude((((note_ - offset_)
-            * calibPlusFive[output] / 60) + calibZero[output]) * (1.0f / 32767.0f), slewTime * slewOn);
+          {
+            const float level = ((note_ - offset_) * calibPlusFive[output] / 60) + calibZero[output];
+            if(internal) internalVal = constrain((int)level >> 8, -128, 127);
+            else dc.amplitude(level * (1.0f / 32767.0f), slewTime * slewOn);
+          }
 
           if(outputCC != 0)
           {
@@ -2020,9 +2143,9 @@ class CvRecorder final : public SynthVoice
 
     void noteOff(void){};
     bool isPlaying(void) {return true;};
-    uint16_t getInfo() const override { return IS_DEVICE | IS_CV | IS_ONE_PAGE | NEEDS_TEMPO | NEEDS_UPDATE | NEEDS_OUT_NUMBER | DIRECT_PLOCKS | ASSIGN_OUTPUT; }
+    uint16_t getInfo() const override { return IS_DEVICE | IS_CV | NEEDS_TEMPO | NEEDS_UPDATE | NEEDS_OUT_NUMBER | DIRECT_PLOCKS | ASSIGN_OUTPUT; }
     uint8_t getConstModParams() const override { return 0b00001111; } // CONT en todos (sin notas)
-    virtual int8_t getVal() const override {return capture.getLastSampleInt8();}
+    virtual int8_t getVal() const override {return internal ? internalVal : capture.getLastSampleInt8();}
 };
 
 FLASHMEM CvRecorder::CvRecorder() 
@@ -2030,6 +2153,7 @@ FLASHMEM CvRecorder::CvRecorder()
   cord1.connect(dc, 0, capture, 0);
   slewTime = 2500.0f / tempo;
   dc.setClanActive(true); // solo este clan: setAllClansActive es global y actualiza objetos a medio construir
+  cvRecorderNew();
 }
 
 FLASHMEM CvRecorder::~CvRecorder(){DEVICE_DESTRUCTOR;}

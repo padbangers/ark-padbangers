@@ -199,6 +199,8 @@ void USBDrive::disconnect()
  	_drive_connect_fs_status = USBDRIVE_NOT_CONNECTED;
 
 
+	_asyncStage = 0;   // the write in progress has gone with the device
+	unplugs++;
 	deviceAvailable = false;
 	println("Device Disconnected...");
 	msDriveInfo.connected = false;
@@ -782,6 +784,65 @@ uint8_t USBDrive::msWriteBlocks(
 	if ((uint32_t)sectorBuffer >= 0x20200000u)  arm_dcache_flush((void*)sectorBuffer, CommandBlockWrapper.TransferLength);
 	#endif
 	return msDoCommand(&CommandBlockWrapper, (void *)sectorBuffer);
+}
+
+//---------------------------------------------------------------------------
+// Padbangers (Session REC): a write that does not wait. msWriteBlocks() stays in the loop until the drive has answered,
+// up to 2 s, and the sequencer runs in the same loop. writeStart() only sends the command; writePoll() is called once
+// per loop and sends the data and asks for the answer when the step before is done. Nothing else may use the drive in
+// the meantime. src must stay as it is until the write is done, and be aligned to 32 bytes.
+// The two methods and their variables are added to the class by scripts/patch_framework.py.
+bool USBDrive::writeStart(uint32_t sector, const uint8_t *src, uint16_t count)
+{
+	if (_asyncStage != 0 || !msDriveInfo.connected || count == 0) return false;
+	if (CBWTag == 0xFFFFFFFF) CBWTag = 1;
+	_asyncCBW = (msCommandBlockWrapper_t)
+	{
+		.Signature          = CBW_SIGNATURE,
+		.Tag                = ++CBWTag,
+		.TransferLength     = (uint32_t)count * 512,
+		.Flags              = CMD_DIR_DATA_OUT,
+		.LUN                = currentLUN,
+		.CommandLength      = 10,
+		.CommandData        = {CMD_WR_10, 0x00,
+		                      (uint8_t)(sector >> 24), (uint8_t)(sector >> 16), (uint8_t)(sector >> 8), (uint8_t)sector,
+		                      0x00, (uint8_t)(count >> 8), (uint8_t)count, 0x00}
+	};
+	if ((uint32_t)src >= 0x20200000u) arm_dcache_flush((void *)src, _asyncCBW.TransferLength);
+	_asyncSrc = src;
+	msOutCompleted = false;
+	msInCompleted = false;
+	if (!queue_Data_Transfer(datapipeOut, &_asyncCBW, sizeof(msCommandBlockWrapper_t), this)) return false;
+	_asyncStage = 1;
+	return true;
+}
+
+uint8_t USBDrive::writePoll()
+{
+	switch (_asyncStage) {
+		case 1: // command sent: now the data
+			if (!msOutCompleted) return WRITE_BUSY;
+			msOutCompleted = false;
+			if (!queue_Data_Transfer(datapipeOut, (void *)_asyncSrc, _asyncCBW.TransferLength, this)) break;
+			_asyncStage = 2;
+			return WRITE_BUSY;
+		case 2: // data sent: now the answer
+			if (!msOutCompleted) return WRITE_BUSY;
+			msOutCompleted = false;
+			memset(&_asyncCSW, 0, sizeof(_asyncCSW));
+			if (!queue_Data_Transfer(datapipeIn, &_asyncCSW, sizeof(_asyncCSW), this)) break;
+			_asyncStage = 3;
+			return WRITE_BUSY;
+		case 3:
+			if (!msInCompleted) return WRITE_BUSY;
+			msInCompleted = false;
+			_asyncStage = 0;
+			return (_asyncCSW.Signature == CSW_SIGNATURE && _asyncCSW.Tag == CBWTag && _asyncCSW.Status == 0) ? WRITE_DONE : WRITE_FAILED;
+		default:
+			return WRITE_IDLE;
+	}
+	_asyncStage = 0;
+	return WRITE_FAILED;
 }
 
 // Proccess Possible SCSI errors

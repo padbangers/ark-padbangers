@@ -9,6 +9,7 @@ Un fichero por zona, para ir directo al sitio cuando hay que implementar algo: q
 | Pantalla (TFT) | [tft.md](tft.md) | pintar una pantalla o un valor: `displayUI`, temas, fuentes, diálogos, coste del pintado |
 | Audio y mixer | [audio.md](audio.md) | motor de audio, `masterMixer`, buses, reverb y delay, dinámica, salidas físicas y matriz de ruteo |
 | Secuenciador | [secuenciador.md](secuenciador.md) | reloj, steps, notas, patrones y partes, LFO, p-locks |
+| Grabación (fork) | [grabacion.md](grabacion.md) | Sample REC, Session REC al pendrive (desactivado), CV Recorder con notas y salida interna |
 | SysEx | [sysex.md](sysex.md) | los sistemas (test, control remoto previsto, MIDI Thing) |
 | EEPROM y proyectos | [proyectos.md](proyectos.md) | qué se guarda y dónde, formatos, migraciones, unidades en la calle |
 

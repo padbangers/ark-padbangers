@@ -7,6 +7,11 @@ esta clase tiene la gestión de la posicion de las pistas, cambios de patron etc
 */
 
 #include "midiFilePlayer.h"
+extern uint8_t padsActive;  // recorder.h
+uint16_t cvLive = 0;        // CV Recorder: tracks that play what comes in, not their pattern (cvRecorder.h)
+bool cvRecorderSend(uint8_t t, bool on);
+void padsPlay();
+
 class sequencer
 {
     private:
@@ -414,6 +419,8 @@ class sequencer
         // master track reset:
         pos[MASTER_TRACK] = 0;
         divCount[MASTER_TRACK] = -1;
+        masterAhead = false;
+        barCheck();
     }
 
     enum GoTarget
@@ -425,6 +432,7 @@ class sequencer
 
     void advanceStep(uint8_t t)
     {
+        trkSteps[t]++;
         playMode[t] = calcMod(t, PLAY_MODE_PARAM, pat[actPatt[t]].trk[t].playMode);
         switch (playMode[t])
         {
@@ -533,6 +541,7 @@ class sequencer
         if(needReset)
         {
             resetSeq();
+            masterAhead = true;
             needReset = false;
         }
         // no hay reset, calculando posicion de los play head:
@@ -575,6 +584,7 @@ class sequencer
         if(goTarget > TO_STRAIGHT)
         {
             advanceMasterTrack();
+            barCheck();
 
             stepCount++;
             // con el pop-up de ALL TRACKS se sigue repintando: va dentro de la propia pantalla
@@ -748,6 +758,7 @@ class sequencer
             makeChordDerived();
         }
 
+        if(padsActive != 0) padsPlay();     // Sample REC waits for this (Padbangers, recorder.h)
         grid();
 
         // R E S E T fix
@@ -911,6 +922,7 @@ class sequencer
     // fuente que reemplaza, o traspose); si no, salen de la fuente (otro track, MIDI...)
     inline bool ownPatternTriggers(uint8_t t)
     {
+        if(bitRead(cvLive, t)) return false;
         return trackSource[t] == t || trackSource[t] >= SOURCE_LFO_1
             || (dualMonitor(t) && fullOverrideSource(t)) || traspose(t);
     }
@@ -984,26 +996,7 @@ class sequencer
                 if(bitRead(mute, i) == true && fill[i] == false) continue;
                 // LFO, MIDI CC, PolyGrains (SYNC): val = tic en un ciclo de 3 negras, 1..72 (el CvRecorder necesita su valor)
                 if(chan[i].device != CV_RECORDER) waves[i]->setParam(SynthVoice::param_::update__, tic72());
-                // necesitamos saber la entrada de CV!! 
-                else 
-                {
-                    if(liveRecord == LIVE_RECORD_ON && selTrack == i)
-                    {
-                        const uint8_t cvInput_ = trkScn[i][TRKSCN_DEV_1 + CvRecorder::param_::setInput];
-                        pat[actPatt[i]].trk[i].step[pos[i]].lanes[ticCountMicro % 6] = cvVoct[cvInput_] + 60;
-                        waves[i]->setParam(SynthVoice::param_::update__, cvVoct[cvInput_] + 60);
-                    }
-                    else
-                    {
-                        uint8_t cvOutVal = pat[actPatt[i]].trk[i].step[pos[i]].lanes[ticCountMicro % 6];
-                        if(cvOutVal == USE_STORED_VALUE) 
-                        {
-                            const uint8_t cvInput_ = trkScn[i][TRKSCN_DEV_1 + CvRecorder::param_::setInput];
-                            cvOutVal = cvVoct[cvInput_] + 60;
-                        }
-                        waves[i]->setParam(SynthVoice::param_::update__, cvOutVal);
-                    }
-                }
+                else cvRecorderTick(i);
             }
         }
 
@@ -1315,25 +1308,7 @@ class sequencer
                 if(bitRead(mute, i) == true && fill[i] == false) continue;
                 // LFO, MIDI CC, PolyGrains (SYNC): val = tic en un ciclo de 3 negras, 1..72 (el CvRecorder necesita su valor)
                 if(chan[i].device != CV_RECORDER) waves[i]->setParam(SynthVoice::param_::update__, tic72());
-                else 
-                {
-                    if(liveRecord == LIVE_RECORD_ON && selTrack == i)
-                    {
-                        const uint8_t cvInput_ = trkScn[i][TRKSCN_DEV_1 + CvRecorder::param_::setInput];
-                        pat[actPatt[i]].trk[i].step[pos[i]].lanes[ticCountMicro % 6] = cvVoct[cvInput_] + 60;
-                        waves[i]->setParam(SynthVoice::param_::update__, cvVoct[cvInput_] + 60);
-                    }
-                    else
-                    {
-                        uint8_t cvOutVal = pat[actPatt[i]].trk[i].step[pos[i]].lanes[ticCountMicro % 6];
-                        if(cvOutVal == USE_STORED_VALUE) 
-                        {
-                            const uint8_t cvInput_ = trkScn[i][TRKSCN_DEV_1 + CvRecorder::param_::setInput];
-                            cvOutVal = cvVoct[cvInput_] + 60;
-                        }
-                        waves[i]->setParam(SynthVoice::param_::update__, cvOutVal);
-                    }
-                }
+                else cvRecorderTick(i);
             }
         }
 
@@ -2150,6 +2125,8 @@ class sequencer
                     val1 = calcMod(track, DEV_1_PARAM + i, trkScn[track][i]);
                     sendParam(track, i, val1);
                 }
+                if(deviceInfo[track] & HAS_LOOP_PAGE)
+                    sendParam(track, 8, calcMod(track, DEV_FX_1_PARAM, trkScn[track][TRKSCN_DEV_FX_1]));
                 waves[track]->noteOn(note[track], velocity[track], slide[track]);
 
                 // pista de acordes desde el track 1 (CHORD_TRACK_FROM_1ST_TRACK): antes de llegar aquí
@@ -2351,6 +2328,7 @@ class sequencer
                 wavesFx[i]->setParam(SynthVoice::param_::update__, noteOn);
             }
         }
+        if(chan[track].device == CV_RECORDER && cvRecorderSend(track, noteOn)) return;
         bitWrite(triggOut, track, noteOn);
     }
     
@@ -2377,7 +2355,7 @@ class sequencer
         }
     }
 
-    void tempoNudge(bool onOff)
+    CORE_FLASH void tempoNudge(bool onOff)
     {
         setTempo(tempo + (onOff * 4.0f) - (!onOff * 4.0f));
     }
@@ -2814,6 +2792,74 @@ public:
     chord4 sentChord[MAX_TRACKS] = {};
     // quantizeRecord ahora es global en eepromManager.h (se guarda en EEPROM)
     const uint8_t defRollPatt[3] = {  0b00001001, 0b00010101, 0b00111111 };
+    // Padbangers, for the CV Recorder (cvRecorder.h)
+    uint8_t trkSteps[MAX_TRACKS] = {};      // steps of each track, goes round
+    FLASHMEM uint8_t stepLength(uint8_t t) const { return tempDiv[t] + 1; }     // in sixteenths
+    // CV Recorder, each tic: the value of the pattern, or of the input
+    FLASHMEM void cvRecorderTick(uint8_t i)
+    {
+        const uint8_t in = min(trkScn[i][TRKSCN_DEV_1 + CvRecorder::param_::setInput], (uint8_t)5);
+        const uint8_t now = cvVoct[in] + 60;
+        uint8_t& stored = pat[actPatt[i]].trk[i].step[pos[i]].lanes[ticCountMicro % 6];
+        uint8_t val = now;
+        if(liveRecord == LIVE_RECORD_ON && selTrack == i) stored = now;
+        else if(!bitRead(cvLive, i) && stored != USE_STORED_VALUE) val = stored;
+        waves[i]->setParam(SynthVoice::param_::update__, val);
+    }
+    // from now on the notes of the track come from outside
+    FLASHMEM void liveStart(uint8_t t, bool closeNote = true)
+    {
+        const bool open = lengControl[t] > 0 || outMon[t];
+        outMon[t] = false;      // so that clearTrigg() does not end them
+        lengControl[t] = 0;
+        nextSlide[t] = false;
+        if(!closeNote || !open) return;
+        playSynth(t, false);
+        writeTrigg();
+    }
+    FLASHMEM void liveNote(uint8_t t, bool on, uint8_t note_ = 0, uint8_t vel_ = 0)
+    {
+        if(on)
+        {
+            note[t] = chan[t].followProjectScale != 0 ? quantize(note_, projectScale[chan[t].followProjectScale]) : note_;
+            velocity[t] = vel_;
+            slide[t] = false;
+            outMon[t] = false;
+            lengControl[t] = 0;
+        }
+        playSynth(t, on);
+        writeTrigg();
+    }
+    // the pattern takes the note for one of its own that is still on, and ends it before the next
+    FLASHMEM void liveHold(uint8_t t, bool on) { lengControl[t] = on ? 255 : 0; }
+    // the pattern takes over, on its step phase
+    FLASHMEM void liveEnd(uint8_t t, uint8_t phase, bool held)
+    {
+        if(held) liveNote(t, false);
+        tempSize[t] = pat[actPatt[t]].trk[t].size;
+        pos[t] = phase;
+    }
+    // position inside the step of the track in sixths, as in record()
+    FLASHMEM uint8_t stepSixth(uint8_t t) const
+    {
+        if(t >= MAX_TRACKS || !playIng) return 0;
+        const uint8_t pos16 = divCount[t] < 0 ? 0 : tempDiv[t] - divCount[t];
+        return (pos16 * 6 + ticCountMicro % 6) / (tempDiv[t] + 1);
+    }
+    // for Sample REC: the step that has just started begins a bar of the master track (16 steps, or its pattern)
+    // After a pulse at RESET IN the master is one step ahead of the tracks (go() resets it and moves it on): then the bar
+    // begins one step after its own
+    bool masterAhead = false, barNow = false, barNext = false;
+    FLASHMEM void barCheck()
+    {
+        const bool first = divCount[MASTER_TRACK] < 0 && (pos[MASTER_TRACK] * (pat[actPatt[MASTER_TRACK]].master.div + 1)) % 16 == 0;
+        barNow = masterAhead ? barNext : first;
+        barNext = first;
+    }
+    FLASHMEM bool barStart() const { return barNow; }
+    // steps that the track moves next time: a triplet leaves out each fourth one
+    FLASHMEM uint8_t stepAdvance(uint8_t t) const { return triplet && pos[t] < tempSize[t] && (pos[t] + 2) % 4 == 0 ? 2 : 1; }
+    FLASHMEM bool tripletStep() const { return triplet; }
     uint32_t stepCount; // contador de pulsos, este cuenta los pulsos desde q pulsas PLAY
                         // para el clock out clock divider y reset
     uint8_t stepCounter[MAX_TRACKS]; // contador de steps, solo usado en play mode random

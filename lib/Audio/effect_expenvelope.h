@@ -285,6 +285,7 @@ public:
 		return s == STATE_IDLE || (s == STATE_SUSTAIN && sustain_mult == 0);
 	}
 	float getGain() {return HIRES_TO_FLOAT(mult_hires);}
+	uint8_t stage(float &passed) const;   // as in AudioEffectEnvelope, with the same numbers
 
 	virtual void update(void);
   

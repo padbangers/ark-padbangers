@@ -114,6 +114,27 @@ void inline AudioEffectExpEnvelope::doForce()
 }
 
 
+FLASHMEM uint8_t AudioEffectExpEnvelope::stage(float &passed) const
+{
+	uint32_t total = 0;
+	uint8_t s = 0;
+	switch (state)
+	{
+		case STATE_DELAY:   s = 1; total = delay_count; break;
+		case STATE_ATTACK:  s = 2; total = attack_count; break;
+		case STATE_HOLD:    s = 3; break;
+		case STATE_DECAY:
+		case STATE_RISING_DECAY: s = 4; total = decay_count; break;
+		case STATE_SUSTAIN: s = 5; break;
+		case STATE_RELEASE: s = 6; total = release_count; break;
+		case STATE_FORCED:  s = 7; break;
+		default: break;
+	}
+	passed = count < total ? 1.0f - (float)count / (float)total : 0.0f;
+	return s;
+}
+
+
 void AudioEffectExpEnvelope::noteOn(void)
 {
 	__disable_irq();  /*************************************/

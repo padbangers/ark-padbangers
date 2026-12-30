@@ -232,6 +232,7 @@ void cleanOrphanedRawFiles();
 FLASHMEM
 void accessUsbStorage()
 {
+    recFinishSaving();
     syncAllBanksUSB(true);
     verifyTableIntegrity();
     cleanOrphanedRawFiles();
@@ -241,6 +242,7 @@ void accessUsbStorage()
 FLASHMEM
 void addFromUSB()
 {
+    recFinishSaving();
     syncAllBanksUSB(false);
     verifyTableIntegrity();
     cleanOrphanedRawFiles();
@@ -249,6 +251,7 @@ void addFromUSB()
 
 FLASHMEM void updateSamples()
 {
+  recFinishSaving();
   printProgressDialog("Updating Samples ...............", "", 0, 0);
   importAllSamplesFromSD();
   verifyTableIntegrity();
@@ -270,6 +273,7 @@ PROGMEM static const MenuLineDef deviceConfigLines[] = {
   {"Gain", TRACK_GAIN, false, MENU_LINE_PLAIN},
   {"Sample Pool", SAMPLE_LOADER, true, MENU_LINE_PLAIN},     // con hijo: Samples on SD (initMenu)
   {"Wavetable", WAVETABLE_LOAD, true, MENU_LINE_OPENS},
+  {"Sample REC", SAMPLE_REC_MENU, false, MENU_LINE_OPENS},   // with its own lines (initMenu)
 };
 const uint8_t DEVICE_CONFIG_LINES = sizeof(deviceConfigLines) / sizeof(deviceConfigLines[0]);
 
@@ -335,12 +339,22 @@ PROGMEM static const FavPage favPages[] = {
   {"MIDI Monitor", MIDI_MONITOR, FAV_LINE, 0},
   {"CV In", CV_IN_CALIBRATION, FAV_LINE, 0},
   {"System Info", AUDIO_USAGE, FAV_LINE, 0},
+  {"Sample REC", SAMPLE_REC_MENU, FAV_MENU, 0},
+#if SESSION_REC
+  {"Session REC", SESSION_MENU, FAV_MENU, 0},   // must stay behind Sample REC: the EEPROM holds the position
+#endif
 };
 const uint8_t FAV_PAGES = sizeof(favPages) / sizeof(favPages[0]);
 
 // page of a slot; OFF if the EEPROM holds something else (never written, or a newer version with more pages)
 static inline uint8_t favValid(uint8_t slot) { return favPage[slot] < FAV_PAGES ? favPage[slot] : 0; }
 void computerLink();
+
+// Padbangers recording (recorder.h)
+void recSampleToggle();
+void recSessionToggle();
+bool recUsbBusy();
+void recFinishSaving();
 
 FLASHMEM void editMainScale()
 {
@@ -446,15 +460,18 @@ void doubleTempo()
 FLASHMEM
 void makeBackup()
 {
+  if(recUsbBusy()) return;
   printMsg("Backup files to USB?", true);
 }
 
 FLASHMEM void askAddFromUsb()
 {
+  if(recUsbBusy()) return;
   printMsg("Add Samples from USB?", true);
 }
 FLASHMEM void askReplaceFromUsb()
 {
+  if(recUsbBusy()) return;
   printMsg("Replace Samples from USB?", true, false, DIALOG_CRITICAL);
 }
 FLASHMEM void askUpdateFromSd()
@@ -465,6 +482,7 @@ FLASHMEM void askUpdateFromSd()
 FLASHMEM
 void restoreBackup()
 {
+  if(recUsbBusy()) return;
   printMsg("Restore files from USB?", true, false, DIALOG_CRITICAL);
 }
 
@@ -534,9 +552,9 @@ void printCpu()
   tft.setCursor(0, 4); // un poco más abajo: arriba está la barra de progreso
   tft.setTextColor(Green);
 
-  tft.print("Firmware Version ");
+  tft.print("Firmware ");
   tft.print(firmwareVersion / 100.0f);
-  tft.println(" PB4");   // Padbangers Shortcuts
+  tft.println(" PB4");   // Padbangers Firmware
 
   float cpu = AudioProcessorUsage();
   if(cpu > 85.0f) tft.setTextColor(Red);
@@ -623,6 +641,7 @@ void initMenu()
   menuOptions->addChild(new MenuItem("Quantize REC", QUANTIZE_RECORD_TO_GRID));
   menuOptions->addChild(new MenuItem("Def.Euclidean", EUCLID_DEFAULT));
   menuOptions->addChild(new MenuItem("UI Theme", UI_THEME));
+  menuOptions->addChild(new MenuItem("ENV View", CURVE_DOT));
   MenuItem* menuFavorites = new MenuItem("Favorites", FAVORITES_MENU);
   menuOptions->addChild(menuFavorites);
   for(uint8_t i = 0; i < FAV_SLOTS; i++)
@@ -703,6 +722,16 @@ void initMenu()
   menuSeq->addChild(new MenuItem("Part Select", PART_SELECT_MENU_NO_EDIT));
   menuSeq->addChild(new MenuItem("Part Mode", PART_PLAY_MODE));
   menuSeq->addChild(new MenuItem("Edit Part", PART_SELECT_MENU, makeItSpecial, MENU_LINE_OPENS));
+
+#if SESSION_REC
+  MenuItem* menuSession = new MenuItem("SESSION REC", SESSION_MENU);
+  menuProject->addChild(menuSession);
+  menuSession->addChild(new MenuItem("REC to USB", SESSION_START, recSessionToggle, MENU_LINE_RUN));
+  menuSession->addChild(new MenuItem("Date", SESSION_DATE));
+  menuSession->addChild(new MenuItem("Lost Audio", SESSION_LOST));
+  menuSession->addChild(new MenuItem("Buffer Max", SESSION_BUFFER));
+  menuSession->addChild(new MenuItem("Write", SESSION_LOOP));
+#endif
 
   // SCENE_MENU
   MenuItem* menuScene = new MenuItem("SCENE", SCENE_MENU);
@@ -818,6 +847,13 @@ void initMenu()
     menuDeviceSettings->addChild(line);
     if(d.id == SAMPLE_LOADER)
       line->addChild(new MenuItem("Samples on SD", SAMPLES_ON_MICROSD_2, makeItSpecial, MENU_LINE_OPENS));
+    if(d.id == SAMPLE_REC_MENU)
+    {
+      line->addChild(new MenuItem("Source", SREC_SOURCE));
+      line->addChild(new MenuItem("Length", SREC_LENGTH));
+      line->addChild(new MenuItem("Save to", SREC_TARGET));
+      line->addChild(new MenuItem("REC", SREC_START, recSampleToggle, MENU_LINE_RUN));
+    }
   }
   
   // TRACK_CONFIG_MENU

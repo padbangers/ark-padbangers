@@ -93,6 +93,7 @@ inline void sendParam(uint8_t t, uint8_t p, uint8_t val)
 {
     liveParam[t][p] = val;
     if(p < 8) waves[t]->setParam(p, val);
+    else if(deviceInfo[t] & HAS_LOOP_PAGE) waves[t]->setParam(SynthVoice::param_::loop__, val);
     else wavesFx[t]->setParam(p - 8, val);
 }
 
@@ -868,11 +869,13 @@ PROGMEM const uint8_t devFxMaxVar[MAX_DEV_FX_2][4] = {
 // FX exist; the meta FX clamps values above its max by itself.)
 inline const char* fxParamName(uint8_t track, uint8_t param)
 {
+    if(deviceInfo[track] & HAS_LOOP_PAGE) return param == 0 ? "LOOP" : " ";
     return devFxParamName[chan[track].devFx][param];
 }
 
 inline uint8_t fxMaxVar(uint8_t track, uint8_t param)
 {
+    if(deviceInfo[track] & HAS_LOOP_PAGE) return param == 0 ? EnvCore::MODES - 1 : 0;
     return devFxMaxVar[chan[track].devFx][param];
 }
 
@@ -1238,7 +1241,7 @@ PROGMEM const char deviceParamName[MAX_DEVICES_2][8][10] =
     // STEREO_SUPER_SAW,
     {"OCTAVE", "WAVE", "DETUNE",  "LP.BP.HP", "ATTACK", "DECAY", "CUTOFF", "RES"},
     // CV_RECORDER,
-    {"CV IN", "SMOOTH", "CC RANGE", "MIDI OUT",  " ", " ", " ", " "},
+    {"CV IN", "SMOOTH", "CC RANGE", "MIDI OUT",  "GATE IN", "MODE", "REC", "OUT"},   // on the screen: cvRecorderPage
     // SNARE
     {"PITCH", "DECAY", "TONE", "PTCH.ENV", "ACCENT",  "NS.DECAY", "SNAPPY", "NS.COLOR"},
     
@@ -1345,8 +1348,8 @@ PROGMEM const uint8_t deviceMaxVar[MAX_DEVICES_2][8] =
 // {"Octave", "Waveform", " DETUNE", "filtMode", "Attack", "Decay", "Cutoff", "Resonance"},
     {10,       3,            127,        126,        127,    127,       127,        127},
 // CV_RECORDER,
-// {"CV IN", "SMOOTH", "range"  "MIDI CC",  "---", "---", "---", "---", "---"},
-    {5,       1,        2,        128,        127,        127,       127,        127},
+// {"CV IN", "SMOOTH", "range"  "MIDI CC",  "GATE IN", "MODE", "REC", "OUT"},
+    {5,       1,        2,        128,        6,          3,         1,          MAX_TRACKS},
 // SNARE
 // {"FREQ", "DECAY", "TONE", "PTCH.ENV", "ACCENT",  "NS.DECAY", "SNAPPY", "NS.COLOR"},
     {127,      127,    127,      127,       127,        127,       127,     90},
@@ -1377,6 +1380,11 @@ PROGMEM const uint8_t deviceMaxVar[MAX_DEVICES_2][8] =
 };
 
 PROGMEM const char samplePlayerEndName[] = "END"; // START del SD SAMPLER en reverse
+
+// The device parameter of a place on the two pages (0-7). Only the CV Recorder has another order on the screen than in
+// the projects: REC, MODE, CV IN, GATE IN / SMOOTH, CC RANGE, MIDI OUT, OUT
+PROGMEM const uint8_t cvRecorderPage[8] = {6, 5, 0, 4, 1, 2, 3, 7};
+inline uint8_t devPageParam(uint8_t track, uint8_t place) { return chan[track].device == CV_RECORDER ? cvRecorderPage[place & 7] : place; }
 
 // Name and max value of a device parameter of a track. Use these instead of reading the tables
 // directly. (checkProjectIntegrity and the old loaders still read deviceMaxVar: they run before
@@ -1430,6 +1438,38 @@ void setDefParams(uint8_t track_)
         // trkScn
         updateScene(i, track_); // + TRKSCN_DEV_1
     }
+}
+
+// ENVELOPE: LOOP se guarda en fxParams[0], con LOOP_MARK en fxParams[1]. Sin la marca es lo que dejó un FX anterior
+// (ninguno pasa de 127), no un LOOP: se pone a OFF, sin su modulación ni sus plocks
+constexpr uint8_t LOOP_MARK = 0xA5;
+void clearDevFxLanes(uint8_t t); // modLanes.h
+
+FLASHMEM
+void initLoopPage(uint8_t track_, bool isNew)
+{
+    bool marked = false;
+    for(int s = 0; s < MAX_SCENES; s++)
+    {
+        uint8_t* p = chan[track_].scn[s].fxParams;
+        if(isNew || p[1] != LOOP_MARK)
+        {
+            p[0] = EnvCore::OFF;
+            p[1] = LOOP_MARK;
+        }
+        else
+        {
+            marked = true;
+            if(p[0] >= EnvCore::MODES) p[0] = EnvCore::OFF;
+        }
+    }
+    if(marked) return;
+    for(int i = 0; i < 4; i++)
+    {
+        chan[track_].mod.p[DEV_FX_1_PARAM + i].source = NO_MODSOURCE;
+        chan[track_].mod.p[DEV_FX_1_PARAM + i].amount = 0;
+    }
+    clearDevFxLanes(track_);
 }
 
 FLASHMEM
@@ -2125,6 +2165,8 @@ void deviceConstructor(uint8_t track_, bool isNew, bool fxIsNew = false)
             updateScene(p, track_);
         }
         
+        if(deviceInfo[track_] & HAS_LOOP_PAGE) initLoopPage(track_, isNew);
+
         if(fxIsNew == true && chan[track_].devFx != NO_FX)
         {
             setDefFxParams(track_);
@@ -2226,7 +2268,7 @@ void releaseSdPlayers()
 }
 
 // stop y mute: el SD SAMPLER en one shot sigue sonando hasta el final del sample (su noteOff no hace nada),
-// así que se para con un fundido corto. TEXTURE en HOLD y LOOP, igual. tracks: máscara de pistas (stop: todas; mute: las que acaban de entrar)
+// así que se para con un fundido corto. TEXTURE en HOLD, LOOP y ENVELOPE en FREE, igual. tracks: máscara de pistas (stop: todas; mute: las que acaban de entrar)
 FLASHMEM
 void stopSdOneShots(uint16_t tracks)
 {
@@ -2236,6 +2278,7 @@ void stopSdOneShots(uint16_t tracks)
         if(chan[t].device == SAMPLE_PLAYER) static_cast<samplePlayer*>(waves[t])->stopOneShot();
         else if(chan[t].device == TEXTURE_SYNTH) static_cast<TextureSynth*>(waves[t])->stopHold();
         else if(chan[t].device == LOOP_PLAYER) static_cast<WarpLoop*>(waves[t])->stopLoop();
+        else if(chan[t].device == ENVELOPE) static_cast<Envelope*>(waves[t])->stopLoop();
     }
 }
 
@@ -2280,7 +2323,7 @@ void moveTrack(uint8_t t, bool up)
             updateRawMute(t);
             updateRawMute(tempT);
         }
-        // parámetro track__ de los devices, solo lo usa cvRecorder
+        // parámetro track__ de los devices, lo usan CvRecorder y Envelope
         if(deviceInfo[t] & IS_DEVICE) waves[t]->setParam(SynthVoice::param_::track__, t);
         if(deviceInfo[tempT] & IS_DEVICE) waves[tempT]->setParam(SynthVoice::param_::track__, tempT);
         
@@ -2420,10 +2463,23 @@ void moveTrack(uint8_t t, bool up)
                 }
                 updateScene(TRKSCN_DEV_1 + LfoDev::param_::chan, trk);
             }
+            // OUT of the CV Recorder: 0 = EXT, track + 1
+            if(chan[trk].device == CV_RECORDER)
+            {
+                for(int s = 0; s < MAX_SCENES; s++)
+                {
+                    uint8_t& o = chan[trk].scn[s].deviceParams[CvRecorder::param_::out];
+                    if(o == t + 1) o = tempT + 1;
+                    else if(o == tempT + 1) o = t + 1;
+                }
+                updateScene(TRKSCN_DEV_1 + CvRecorder::param_::out, trk);
+            }
 
             // en los patrones: CHOKE de los steps y p-locks de los parámetros que apuntan a un track
             uint8_t trackParam = NO_PARAM;
+            uint8_t first = 0;  // value of track 1
             if(chan[trk].device == LFO_DEVICE) trackParam = DEV_1_PARAM + LfoDev::param_::chan;
+            else if(chan[trk].device == CV_RECORDER) { trackParam = DEV_1_PARAM + CvRecorder::param_::out; first = 1; }
             uint8_t trackParamFx = NO_PARAM;
             if(chan[trk].devFx == SIDE_CHAIN) trackParamFx = DEV_FX_1_PARAM + SideChain::param_::setTrack_;
             else if(chan[trk].devFx == GATER) trackParamFx = DEV_FX_1_PARAM + Gater::param_::setTrack;
@@ -2431,6 +2487,7 @@ void moveTrack(uint8_t t, bool up)
             {
                 tukraTrack& k = pat[i].trk[trk];
                 uint16_t trackLanes = 0; // lanes con p-locks de un track
+                uint16_t outLanes = 0;   // los de OUT del CV Recorder: track + 1
                 for(int l = 0; l < MAX_MOD_LANES; l++)
                 {
                     const uint8_t id = k.paramId[l];
@@ -2438,6 +2495,7 @@ void moveTrack(uint8_t t, bool up)
                     if(id == trackParam
                         || id == trackParamFx
                     ) bitSet(trackLanes, l);
+                    if(first != 0 && id == trackParam) bitSet(outLanes, l);
                 }
                 for(int s = 0; s < MAX_STEPS; s++)
                 {
@@ -2452,8 +2510,9 @@ void moveTrack(uint8_t t, bool up)
                     for(uint16_t m = trackLanes; m != 0; m &= m - 1)
                     {
                         uint8_t& v = st.lanes[__builtin_ctz(m)];
-                        if(v == t) v = tempT;
-                        else if(v == tempT) v = t;
+                        const uint8_t o = bitRead(outLanes, __builtin_ctz(m));
+                        if(v == t + o) v = tempT + o;
+                        else if(v == tempT + o) v = t + o;
                     }
                 }
             }

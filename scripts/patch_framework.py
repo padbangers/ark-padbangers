@@ -77,3 +77,44 @@ for name, dest in PATCHES.items():
         continue
     shutil.copyfile(src, dest)
     print(f"[patch_framework] patched {dest}")
+
+
+# Lines added to framework headers, for the functions of the patched files above. Each one is added once, after its anchor.
+LINES_MARK = "// Padbangers: "
+ADDED_LINES = [
+    # Session REC: write without waiting (MassStorageDriver.cpp)
+    (framework_dir / "libraries" / "USBHost_t36" / "USBHost_t36.h",
+     "    bool writeSectors(uint32_t sector, const uint8_t* src, size_t ns);\n",
+     "    " + LINES_MARK + "write without waiting, see framework-patches/MassStorageDriver.cpp\n"
+     "    enum : uint8_t {WRITE_IDLE, WRITE_BUSY, WRITE_DONE, WRITE_FAILED};\n"
+     "    bool writeStart(uint32_t sector, const uint8_t* src, uint16_t count);\n"
+     "    uint8_t writePoll();\n"
+     "    bool writeActive() const { return _asyncStage != 0; }\n"
+     "    volatile uint8_t unplugs = 0;   // times that a drive has been unplugged\n"
+     "private:\n"
+     "    volatile uint8_t _asyncStage = 0;\n"
+     "    const uint8_t* _asyncSrc = nullptr;\n"
+     "    msCommandBlockWrapper_t _asyncCBW __attribute__ ((aligned(32)));\n"
+     "    msCommandStatusWrapper_t _asyncCSW __attribute__ ((aligned(32)));\n"
+     "public:\n"),
+    # Session REC writes the sectors itself: an exFAT file also stores up to where its content counts
+    (framework_dir / "libraries" / "SdFat" / "src" / "ExFatLib" / "ExFatFile.h",
+     "  uint64_t validLength() const {return m_validLength;}\n",
+     "  " + LINES_MARK + "after preAllocate(), all of the file counts as written\n"
+     "  void markAllValid() { m_validLength = m_dataLength; m_flags |= FILE_FLAG_DIR_DIRTY; }\n"),
+    (framework_dir / "libraries" / "SdFat" / "src" / "FsLib" / "FsFile.h",
+     "           m_xFile ? m_xFile->preAllocate(length) : false;\n  }\n",
+     "  " + LINES_MARK + "see ExFatFile::markAllValid(); FAT does not need it\n"
+     "  void markAllValid() { if (m_xFile) m_xFile->markAllValid(); }\n"),
+]
+
+for header, anchor, lines in ADDED_LINES:
+    text = header.read_text()
+    if lines in text:
+        continue
+    if LINES_MARK in text:
+        raise RuntimeError(f"[patch_framework] {header} has other added lines: reinstall the framework package")
+    if text.count(anchor) != 1:
+        raise RuntimeError(f"[patch_framework] anchor not found in {header}")
+    header.write_text(text.replace(anchor, anchor + lines))
+    print(f"[patch_framework] lines added to {header}")

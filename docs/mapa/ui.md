@@ -71,16 +71,17 @@ Toda entrada acaba en `processUI(buttonId, val, isEncoder)` (`UI.h`). Según el 
 4. Acción del click: `listAction`. Pintado: `displayUI` en `tft.h`.
 5. Si es una app opcional (afinador, scope…), trabaja solo mientras está abierta: se cierra en `setMenu` al salir, y nada en el `loop`.
 
-## Padbangers Shortcuts y Favorites (fork padbangers/ark-padbangers)
+## Padbangers Firmware: atajos y Favorites (fork padbangers/ark-padbangers)
 
-Pulsación larga (`SHORTCUT_HOLD`, 500 ms) en MIXER, PROJECT, TRACK y DEVICE, y SHIFT + giro (izquierda / derecha) de
-los cuatro encoders del core (GLOBAL CONFIG > Favorites). Bloque "Padbangers Shortcuts" en `UI.h`:
+Pulsación larga (`SHORTCUT_HOLD`, 500 ms) en MIXER, PROJECT, TRACK, DEVICE, REC y SHIFT + REC, y SHIFT + giro (izquierda / derecha) de
+los cuatro encoders del core (GLOBAL CONFIG > Favorites). Bloque "Padbangers Firmware" en `UI.h`:
 - `shortcutArm` (al principio de `processUI`): cualquier entrada anula la espera; un botón de modo pulsado sin otro
   botón mantenido la arma en `shortcutHold`.
 - `shortcutCheck` (en `readUserInputs`): pasado
   `SHORTCUT_HOLD` según `buttonTimer[]`, `shortcutFire`.
 - `shortcutFire`: MIXER → compresor (master, `DEVICE_MENU`); PROJECT → Routing; TRACK → `TRACK_CONFIG_MENU`;
-  DEVICE → `DEVICE_SETTINGS`.
+  DEVICE → `DEVICE_SETTINGS`; REC → `SAMPLE_REC_MENU` (el teclado de REC mantenido sigue igual, solo cambia la pantalla);
+  con `SESSION_REC` 1 (ahora 0), SHIFT + REC → `SESSION_MENU` (la pulsación espera en `recShiftWaits`: al soltar antes, o con otra entrada, `shortcutRecNow` cambia la grabación en vivo). Otra pulsación larga en la página vuelve a la anterior (`shortcutRecPage`).
 - **Favorites**: `favPages` (`MenuSystem.h`) es la lista de páginas. En la EEPROM va la posición en esa tabla: las
   páginas nuevas, **solo al final**, y nunca mover ni quitar una. `favPage[8]` (encoder 1 izquierda, 1 derecha, 2 izquierda...)
   se guarda en `FAVORITES_ADDRESS` (256), fuera del bloque; un valor fuera de rango es OFF (`favValid`).

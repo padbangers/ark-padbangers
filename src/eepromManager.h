@@ -18,6 +18,8 @@
 //  0x4E (78) : midiEdit         (1 byte)  — GLOBAL CONFIG > MIDI Edit (PerformEdit); fuera de rango (0xFF virgen) = NOTE
 //  0x100 (256): favPage      (8 bytes) — Padbangers fork: GLOBAL CONFIG > Favorites (index in favPages, MenuSystem.h);
 //               out of range (0xFF unwritten) = OFF. Far from the block, so new official settings do not collide
+//  0x10D (269): curveDot     (1 byte)  — Padbangers fork: GLOBAL CONFIG > ENV View; 0 = Stock, anything else (0xFF unwritten) = Dot
+//  0x10E (270): sessionToday (2 bytes) — Padbangers fork: PROJECT > SESSION REC > Date, days since 1.1.2000 (sessionName.h)
 //  Los ajustes fuera del bloque se inicializan por versión de firmware: ver migrateEeprom()
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -34,6 +36,8 @@ const uint32_t UI_THEME_ADDRESS           = 76;
 const uint32_t EUCL_DEFAULT_ADDRESS       = 77;
 const uint32_t MIDI_EDIT_ADDRESS          = 78;
 const uint32_t FAVORITES_ADDRESS          = 256;   // Padbangers Favorites, FAV_SLOTS bytes
+const uint32_t SESSION_DATE_ADDRESS       = 270;   // Padbangers SESSION REC > Date, 2 bytes
+const uint32_t CURVE_DOT_ADDRESS          = 269;   // Padbangers ENV View
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Variables globales — valores por defecto
@@ -78,6 +82,13 @@ bool     euclDefaultMask = true;  // GLOBAL CONFIG > Euclidean: modo del euclidi
 // Padbangers Favorites: page of each slot (index in favPages, 0 = OFF): encoder 1 left, 1 right, 2 left... 4 right
 const uint8_t FAV_SLOTS = 8;
 uint8_t favPage[FAV_SLOTS] = {};
+// Padbangers ENV View: a dot runs along the curve of ENVELOPE. Stock: no dot, as in the official firmware
+bool curveDot = true;
+// Padbangers SESSION REC (recording the master to a USB stick): 0 = left out, no menu, no favorite, no SHIFT + REC long press.
+// The writes to the stick were too slow on the ARK; the code stays for the next attempt (docs/mapa/grabacion.md)
+#define SESSION_REC 0
+// Padbangers SESSION REC > Date: days since 1.1.2000, 0xFFFF = not set. The ARK has no clock while it is off
+uint16_t sessionToday = 0xFFFF;
 uint8_t reverbType = 1;
 enum reverbType_
 {
@@ -174,6 +185,8 @@ void saveEepromItems(EepromItem* items, size_t count)
     EEPROM.write(EUCL_DEFAULT_ADDRESS, euclDefaultMask ? 1 : 0);
     EEPROM.write(MIDI_EDIT_ADDRESS, midiEdit);
     for (uint8_t i = 0; i < FAV_SLOTS; i++) EEPROM.write(FAVORITES_ADDRESS + i, favPage[i]);
+    EEPROM.write(CURVE_DOT_ADDRESS, curveDot ? 1 : 0);
+    EEPROM.put(SESSION_DATE_ADDRESS, sessionToday);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -315,6 +328,8 @@ void initEeprom()
     if (midiEdit > PERFORM_EDIT_VEL) midiEdit = PERFORM_EDIT_NOTE;
     // Favorites: checked against the size of the page table where they are used (favValid, MenuSystem.h)
     for (uint8_t i = 0; i < FAV_SLOTS; i++) favPage[i] = EEPROM.read(FAVORITES_ADDRESS + i);
+    curveDot = EEPROM.read(CURVE_DOT_ADDRESS) != 0;
+    EEPROM.get(SESSION_DATE_ADDRESS, sessionToday);   // checked where it is used (sessionDayValid)
 }
 
 #endif

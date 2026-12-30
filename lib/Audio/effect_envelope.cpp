@@ -201,6 +201,14 @@ void AudioEffectEnvelope::update(void)
 	}
 }
 
+FLASHMEM uint8_t AudioEffectEnvelope::stage(float &passed) const
+{
+	const uint32_t total = state == STATE_DELAY ? delay_count : state == STATE_ATTACK ? attack_count
+		: state == STATE_DECAY ? decay_count : state == STATE_RELEASE ? release_count : 0;
+	passed = count < total ? 1.0f - (float)count / (float)total : 0.0f;
+	return state;
+}
+
 bool AudioEffectEnvelope::isActive()
 {
 	uint8_t current_state = *(volatile uint8_t *)&state;

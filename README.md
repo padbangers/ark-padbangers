@@ -1,8 +1,8 @@
-# Padbangers Shortcuts — unofficial firmware for the Befaco ARK
+# Padbangers Firmware — unofficial firmware for the Befaco ARK
 
 This is a fork of the [official ARK firmware](https://github.com/Befaco/Ark) **1.10** with long-press shortcuts
-on four buttons, favorite pages on the encoders, an AUTO function in the oscilloscope, a sample browser and two new
-devices, LOOP and TEXTURE. Everything else is the official 1.10 firmware, unchanged. It is **not** an official Befaco or
+on five buttons, favorite pages on the encoders, an AUTO function in the oscilloscope, a sample browser, two new
+devices, LOOP and TEXTURE, an ENVELOPE that can loop, and recording: loops as samples and CV into patterns. Everything else is the official 1.10 firmware, unchanged. It is **not** an official Befaco or
 Tesseract Modular release and is not supported by them.
 
 | Hold for 0.5 s | Opens |
@@ -11,12 +11,13 @@ Tesseract Modular release and is not supported by them.
 | PROJECT | PROJECT CONFIG › Routing |
 | TRACK | TRACK CONFIG |
 | DEVICE | DEVICE CONFIG |
+| REC | Sample REC (the keyboard still works while you hold it, as before) |
 
 - A short press acts at once, exactly as before. The shortcut follows if the button is still held after 0.5 s.
 - It only counts when no other button is held. Any other button or encoder event while holding cancels it, so
   combinations such as CONFIG + TRACK stay as they were.
 - **Favorites** and **AUTO in the oscilloscope**: see below.
-- GLOBAL CONFIG › System Info shows **Firmware Version 1.10 PB4**. The version stored in the EEPROM and in presets
+- GLOBAL CONFIG › System Info and the start screen show **Firmware 1.10 PB4**. The version stored in the EEPROM and in presets
   stays 1.10, so projects and presets behave as with the official firmware.
 
 ### Favorites
@@ -25,7 +26,7 @@ GLOBAL CONFIG › Favorites (last line) gives each of the four encoders below th
 **SHIFT + turn left** and **SHIFT + turn right**, one click. E1 is top left, E2 top right, E3 bottom left, E4 bottom right.
 
 1. Open GLOBAL CONFIG › Favorites and select a line, for example *E1 →*.
-2. Turn a right-hand encoder to choose one of 52 pages, or OFF. Press it while turning for steps of 10.
+2. Turn a right-hand encoder to choose one of 53 pages, or OFF. Press it while turning for steps of 10.
 3. Leave the list: the choice is saved in the ARK, not in the project.
 
 SHIFT + click on the encoders stays as in the official firmware (it clears parameter locks and resets macros). A
@@ -125,17 +126,81 @@ an external clock. It is in SELECT DEVICE, with the sample players, and loads sa
   needs 0.1 s to change into TONES; until then BEATS plays. Below about 60 % of the loop's tempo, plucked sounds blur.
 - The official firmware does not know this device: it opens such a track empty. Do not save the project there.
 
-**Install:** download `ARK_padbangers-shortcuts_1.10-pb4.hex` from the
+### ENVELOPE: LOOP and CONT
+
+The ENVELOPE device (CV out) can repeat itself. LOOP is on a new third page: press DEVICE until the third dot lights up and
+turn encoder 1.
+
+| LOOP | |
+|---|---|
+| OFF | as in the official firmware |
+| GATE | attack and decay repeat while the note is held, then release |
+| FREE | one note starts it, and it runs until stop or mute; a new note restarts it |
+
+- SUSTAIN is the lowest point of the loop, DELAY counts once at the start. ATTACK and DECAY set the speed; it does not follow the
+  tempo. The repeats are green on the screen.
+- A white dot runs along the curve and shows where the envelope is. While a note is held at SUSTAIN it waits there.
+  GLOBAL CONFIG › **ENV View**: *Dot*, or *Stock* for the page without the dot, as in the official firmware.
+- LOOP is saved per scene and can be locked per step.
+- **CONT:** an LFO or any other source can now move ATTACK, DECAY, SUSTAIN, RELEASE, AMP, OFFSET and LIN / EXP while the envelope
+  runs, not only at each note. A new ENVELOPE starts with CONT; in older projects it stays on S&H until you change it in MOD.
+- The official firmware ignores LOOP and plays the envelope once.
+
+### Sample REC
+
+Records a loop from the ARK itself into a sample slot, for Sampler, Slicer, Granular, PolyGrains, LOOP and SD Sampler.
+
+1. Hold REC for 0.5 s, or open DEVICE CONFIG › Sample REC.
+2. Choose *Source* (MASTER or a track), *Length* (1, 2, 4 or 8 bars) and *Save to*: a free slot, slot 1 to 16, or SD.
+3. Click REC. It waits for the next bar and stops by itself. With the sequencer stopped it waits for PLAY and starts on the first beat.
+
+- The loop is in the slot at once and plays with the next note. It is saved in the background to bank 6 (LOOP) as `REC_001` and up.
+- With all 16 slots in use it asks before it replaces the current one. Click REC again to cancel.
+- While anything is being recorded, the scene in the header (X01) blinks red, or orange while it waits for the bar. Pages without
+  it show a dot. Holding REC again on the page goes back.
+- The memory is shared with the loaded samples: about 80 seconds if nothing else is loaded.
+- The ARK needs at least one sample in bank 1 to open a sample player, as in the official firmware.
+
+### CV Recorder: REC, gate and OUT
+
+The CV Record device can now record notes too, for example a good loop of a Turing Machine, and play them on a synth inside
+the ARK.
+
+| Page | Encoders |
+|---|---|
+| 1 | REC, MODE, CV IN, GATE IN |
+| 2 | SMOOTH, CC RANGE, MIDI OUT, OUT |
+
+| Setting | |
+|---|---|
+| REC | turn right: on, turn left: off. The scene in the header blinks orange: it waits for the bar, red: it records |
+| MODE | 1, 2 or 4 BARS (start on the downbeat, stop by themselves) or FREE (records until you turn REC off) |
+| CV IN | CV A to F, 1 V per octave |
+| GATE IN | CV A to F, or OFF: only the curve is recorded, as in the official firmware |
+| OUT | EXT: the CV and gate outputs. INT T1 to INT T16: the device on that track plays the notes, the outputs stay free |
+
+1. Add CV Record on a free track. Choose CV IN and GATE IN.
+2. OUT: EXT for other modules, or the track with your synth. For the gate output, give the track a gate in the routing matrix.
+3. Press PLAY. As long as the pattern has no notes, you hear what comes in.
+4. Turn REC on. After the last bar the pattern takes over, with step 1 on the downbeat. A muted track records nothing: REC waits.
+
+- The BARS modes set the length of the pattern, 64 steps at most. FREE keeps the length and writes over what is there.
+- UNDO brings the old pattern back. REC is always off after loading a project.
+- With OUT on a track, leave the pattern of that track empty, or both play.
+- The CV sequencer and the ARK need the same clock. Pitch is recorded in semitones.
+- The REC button still records only the curve, as before. SMOOTH, CC RANGE and MIDI OUT work as before.
+
+**Install:** download `ARK_padbangers-firmware_1.10-pb4.hex` from the
 [Releases](https://github.com/padbangers/ark-padbangers/releases) and load it with
 [Teensy Loader](https://www.pjrc.com/teensy/loader.html), as described under *Installing the firmware* below.
 To go back, install the official firmware with the web updater
 at [tesseractmodular.com/ARK](https://tesseractmodular.com/ARK/).
 
-The shortcuts are in `src/UI.h` (block "Padbangers Shortcuts", called from `processUI()` and
+The shortcuts are in `src/UI.h` (block "Padbangers Firmware", called from `processUI()` and
 `readUserInputs()`), the favorite pages in `src/MenuSystem.h` (`favPages`), AUTO in
 `src/scopeUI.h`, TEXTURE in `lib/Audio/texture_core.cpp` and `src/voice.h` (`TextureSynth`),
-LOOP in `lib/Audio/loop_core.cpp`, `lib/Audio/loop_tones.cpp` and `src/voice.h` (`WarpLoop`). Build with
-`pio run -e teensy41`. More: [padbangers.com/ark-shortcuts.html](https://padbangers.com/ark-shortcuts.html).
+LOOP in `lib/Audio/loop_core.cpp`, `lib/Audio/loop_tones.cpp` and `src/voice.h` (`WarpLoop`),
+the loop of ENVELOPE in `lib/Audio/env_core.cpp` and `src/voice.h` (`Envelope`), recording in `src/recorder.h` and `src/cvRecorder.h`. Build with `pio run -e teensy41`. More: [padbangers.com/ark-shortcuts.html](https://padbangers.com/ark-shortcuts.html).
 
 Licensed like the original under the [PolyForm Noncommercial License 1.0.0](LICENSES/PolyForm-Noncommercial-1.0.0.md)
 (see [LICENSE.md](LICENSE.md)); for non-commercial use only.

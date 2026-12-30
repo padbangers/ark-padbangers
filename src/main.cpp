@@ -188,6 +188,7 @@ void utilSdVoiceTest()
 #endif
 #include "UI.h"
 #include "tft.h"
+#include "recorder.h"
 #include "routingMatrix.h"
 
 #if defined(TEST_SYSEX)
@@ -468,7 +469,9 @@ void loop()
 
   myusb.Task();
   
+  const uint32_t recBlocks = sampleTap.buf.blocks;
   seq.mainCheck();
+  if(padsActive != 0) padsTick(recBlocks);   // Padbangers: recording (recorder.h)
 
   readUserInputs();
 
@@ -515,6 +518,7 @@ void loop()
     }
 
     continuousMod();
+    if(padsActive != 0) padsBlock();
   
   }
   else if(displayNeedsUpdate == true && messageOn != ALERT_MESSAGE && tftTimer > TFT_REFRESH && !tft.asyncUpdateActive())

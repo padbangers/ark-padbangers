@@ -457,9 +457,23 @@ enum mainMenuID
     FAVORITES_MENU,  // Padbangers: GLOBAL CONFIG > Favorites (SHIFT + turning the core encoders)
         FAV_FIRST,   // encoder 1 left, encoder 1 right, encoder 2 left... encoder 4 right
         FAV_LAST = FAV_FIRST + 7,
+    SAMPLE_REC_MENU, // Padbangers: DEVICE CONFIG > Sample REC (recorder.h)
+        SREC_SOURCE,
+        SREC_LENGTH,
+        SREC_TARGET,
+        SREC_START,
+    SESSION_MENU,    // PROJECT > SESSION REC (recorder.h)
+        SESSION_START,
+        SESSION_LOST,
+        SESSION_BUFFER,
+        SESSION_LOOP,
+        SESSION_DATE,
+    CURVE_DOT,       // GLOBAL CONFIG > ENV View
+    LAST_MENU_ID = CURVE_DOT,
 
     DUMB_MENU = 255
 };
+static_assert(LAST_MENU_ID < DUMB_MENU, "menu ids are stored in a byte");
 static_assert(FAV_LAST < DUMB_MENU, "los ids de menu caben en uint8_t");
 
 #define SOURCE_CV_1_ 32 
