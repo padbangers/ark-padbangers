@@ -1,6 +1,6 @@
 # Befaco ARK Padbangers Firmware (unofficial)
 
-**More pictures, details and the download: [padbangers.com/ark-shortcuts.html](https://padbangers.com/ark-shortcuts.html)** · [All releases](https://github.com/padbangers/ark-padbangers/releases)
+**More pictures, details and the download: [padbangers.com/befaco-ark-firmware.html](https://padbangers.com/befaco-ark-firmware.html)** · [All releases](https://github.com/padbangers/ark-padbangers/releases)
 
 <p align="center"><img src="docs/images/padbangers/devices.webp" width="80%" alt="The two new devices on the ARK screen: LOOP and TEXTURE"></p>
 
@@ -225,7 +225,7 @@ The shortcuts are in `src/UI.h` (block "Padbangers Firmware", called from `proce
 `readUserInputs()`), the favorite pages in `src/MenuSystem.h` (`favPages`), AUTO in
 `src/scopeUI.h`, TEXTURE in `lib/Audio/texture_core.cpp` and `src/voice.h` (`TextureSynth`),
 LOOP in `lib/Audio/loop_core.cpp`, `lib/Audio/loop_tones.cpp` and `src/voice.h` (`WarpLoop`),
-the loop of ENVELOPE in `lib/Audio/env_core.cpp` and `src/voice.h` (`Envelope`), recording in `src/recorder.h` and `src/cvRecorder.h`. Build with `pio run -e teensy41`. More: [padbangers.com/ark-shortcuts.html](https://padbangers.com/ark-shortcuts.html).
+the loop of ENVELOPE in `lib/Audio/env_core.cpp` and `src/voice.h` (`Envelope`), recording in `src/recorder.h` and `src/cvRecorder.h`. Build with `pio run -e teensy41`. More: [padbangers.com/befaco-ark-firmware.html](https://padbangers.com/befaco-ark-firmware.html).
 
 Licensed like the original under the [PolyForm Noncommercial License 1.0.0](LICENSES/PolyForm-Noncommercial-1.0.0.md)
 (see [LICENSE.md](LICENSE.md)); for non-commercial use only.
