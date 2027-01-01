@@ -333,16 +333,29 @@ namespace rt
         tft.drawFastVLine(x + w - 1, y + 1, h - 2, c);
     }
 
+    // bandas de la fila y la columna elegidas. En Padbangers, blancas con las letras en rojo: DarkerGrey es allí el
+    // color de los cuadros
+    inline uint16_t bandColor() { return uiPad ? White : DarkerGrey; }
+
+    // busy: la salida es de otra fuente. En Padbangers el cuadro pasa a amarillo, que como marco no se ve sobre el blanco
+    FLASHMEM void cursor(int16_t x, int16_t y, bool busy)
+    {
+        if(uiPad && busy) roundBox(x, y, CELL, CELL, PAD_LOCKED);
+        frameBox(x - 1, y - 1, CELL + 2, CELL + 2, uiPad ? PAD_FILL : busy ? Red : Orange);
+        // las esquinas que el cuadro redondeado deja libres, para que no asome la banda blanca
+        if(uiPad) for(uint8_t k = 0; k < 4; k++) tft.drawPixel(x + (k & 1) * (CELL - 1), y + (k >> 1) * (CELL - 1), PAD_FILL);
+    }
+
     // on: 0 apagada, 1 mono, 2 L (con puente hasta R), 3 R. sel: 0, 1 cursor, 2 cursor en salida ocupada
     // onColor: Green, o Cyan en las filas de devices de CV
     FLASHMEM void cell(int16_t x, int16_t y, uint8_t on, uint8_t sel, bool used, bool dim, uint16_t onColor)
     {
         // destino apagado: cuadro hueco; verde si la fuente ya va ahí (guardada, sin sonar)
         if(dim) frameBox(x, y, CELL, CELL, on ? onColor : DarkGrey);
-        else roundBox(x, y, CELL, CELL, on ? onColor : used ? usedColor : DarkGrey); // usada: 3/4 de DarkerGrey
+        else roundBox(x, y, CELL, CELL, on ? onColor : used ? usedColor : uiPad ? UiTrack : DarkGrey); // usada: 3/4 de DarkerGrey
         // pareja estéreo: puente hasta el cuadro de R, con una hendidura de 2 px arriba y abajo
         if(on == 2) tft.fillRect(x + CELL, y + 2, PITCH - CELL, CELL - 4, onColor);
-        if(sel) frameBox(x - 1, y - 1, CELL + 2, CELL + 2, sel == 2 ? Red : Orange);
+        if(sel) cursor(x, y, sel == 2);
     }
 
     FLASHMEM void sectionHead(bool gateSec, int16_t y, bool band)
@@ -357,10 +370,10 @@ namespace rt
         {
             const int16_t x = colX(c);
             const bool here = band && c == col;
-            if(here) tft.fillRect(x - 2, y - 1, CELL + 4, 11, DarkerGrey);
+            if(here) tft.fillRect(x - 2, y - 1, CELL + 4, 11, bandColor());
             // en los temas donde Yellow y Orange son el mismo color (Dark, Pinky, Brighty), los números van en Blue
             // (morado en Brighty y Pinky) para que se vea la columna elegida
-            tft.setTextColor(here ? Orange : (!gateSec && offCol(c)) ? DarkGrey : Yellow != Orange ? Yellow : Blue);
+            tft.setTextColor(uiPad ? (here ? PAD_FILL : (!gateSec && offCol(c)) ? DarkGrey : LightGrey) : here ? Orange : (!gateSec && offCol(c)) ? DarkGrey : Yellow != Orange ? Yellow : Blue);
             const char name[2] = {gateSec && c >= 8 ? gateCols[c - 8] : audioCols[c], 0};
             tft.setCursor(x + (CELL >> 1) - tft.strPixelLen(name) / 2, y);
             tft.print(name);
@@ -435,14 +448,14 @@ void drawRoutingHeader()
     }
 
     // caja: AUX1, AUX2 y SUB con la letra pequeña para que quepan
-    tft.drawFastVLine(39, 0, HEADER_H, Black);
+    headerFirstCell();
     tft.setTextColor(UiHeaderText);
     tft.setFont((box[0] == 'A' || box[0] == 'S') ? small : HEADER_FONT);
-    tft.setCursor(20, HEADER_TEXT_Y, true);
+    tft.setCursor(uiPad ? 14 : 20, HEADER_TEXT_Y, true);
     tft.print(box);
 
     // nombre ▸ destino, centrado entre la caja y las flechas. Un track sin device, solo NO DEVICE (con OFF no cabe)
-    const int16_t X0 = 42, X1 = 148, GAP = 3, TRI = 4;
+    const int16_t X0 = uiPad ? 33 : 42, X1 = 148, GAP = 3, TRI = 4;
     tft.setFont(small);
     if(!gates && r < MAX_TRACKS && !rt::hasOut(r))
     {
@@ -460,7 +473,7 @@ void drawRoutingHeader()
             nw = tft.strPixelLen(name);
         }
         const int16_t total = nw + 2 * GAP + TRI + dw;
-        int16_t x = max(X0, (int16_t)((X0 + X1) / 2 - total / 2));
+        int16_t x = uiPad ? X0 : max(X0, (int16_t)((X0 + X1) / 2 - total / 2));
         tft.setCursor(x + nw / 2, HEADER_TEXT_Y, true);
         tft.print(name);
         x += nw + GAP;
@@ -508,10 +521,10 @@ void displayRouting()
         // bandas de fila y columna; en la fila elegida la de columna solo añade la línea de debajo de la banda
         if(isSel)
         {
-            roundBox(0, y - 1, 160, CELL + 2, DarkerGrey);
-            tft.drawFastHLine(colX(col) - 2, y + CELL + 1, CELL + 4, DarkerGrey);
+            roundBox(0, y - 1, 160, CELL + 2, bandColor());
+            tft.drawFastHLine(colX(col) - 2, y + CELL + 1, CELL + 4, bandColor());
         }
-        else if(gates == gateRow) tft.fillRect(colX(col) - 2, y - 1, CELL + 4, ROWH, DarkerGrey);
+        else if(gates == gateRow) tft.fillRect(colX(col) - 2, y - 1, CELL + 4, ROWH, bandColor());
 
         rowLabel(label, gateRow, r);
         // en gris: un bus apagado, un track sin device en su fila de CV/AUDIO, o una fila de GATE sin salida
@@ -519,8 +532,8 @@ void displayRouting()
                                     : (r >= MAX_TRACKS ? !busOn(busOfRow(r)) : !hasOut(r));
         // los devices de CV, en su fila de CV/AUDIO y en la de GATE, van en Cyan
         const bool cv = isCv(r);
-        const uint16_t onColor = cv ? Cyan : Green;
-        tft.setTextColor(isSel ? UiMenuSelected : busOff ? DarkGrey : cv ? Cyan : UiMenuText);
+        const uint16_t onColor = cv ? (uiPad ? LightGrey : Cyan) : playColor();
+        tft.setTextColor(isSel ? (uiPad ? PAD_FILL : UiMenuSelected) : busOff ? DarkGrey : cv ? (uiPad ? LightGrey : Cyan) : UiMenuText);
         tft.setCursor(1, y + 1);
         tft.print(label);
 
@@ -537,7 +550,7 @@ void displayRouting()
                     // fila de GATE sin salida: cuadros muy tenues, como un track sin device (el cursor sigue
                     // en rojo sobre una salida usada por otra fuente)
                     roundBox(x, y, CELL, CELL, faintColor);
-                    if(here) frameBox(x - 1, y - 1, CELL + 2, CELL + 2, busy ? Red : Orange);
+                    if(here) cursor(x, y, busy);
                     continue;
                 }
                 cell(x, y, user == src, busy ? 2 : here, user != GATE_SRC_NONE, false, onColor);
@@ -547,12 +560,12 @@ void displayRouting()
             {
                 // track sin device: cuadros muy tenues (1/4 de DarkerGrey sobre el fondo)
                 roundBox(x, y, CELL, CELL, faintColor);
-                if(here) frameBox(x - 1, y - 1, CELL + 2, CELL + 2, Orange);
+                if(here) cursor(x, y, false);
                 continue;
             }
             if(!avail(r, c))
             {
-                if(here) frameBox(x - 1, y - 1, CELL + 2, CELL + 2, Orange);
+                if(here) cursor(x, y, false);
                 continue;
             }
             const int8_t w = c < 8 ? owner(c) : -1;

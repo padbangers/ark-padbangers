@@ -46,7 +46,7 @@ Cada track tiene un device (`waves[t]`) y, opcionalmente, un FX (`wavesFx[t]`). 
 Plantilla: copiar el último que se añadió (`POLY_GRAINS`, commit 0b083fa; antes `CHORD_MIDI`). Hacer `grep -n "POLY_GRAINS\|PolyGrains" src` enseña todos los sitios.
 
 1. **Enum `devices`**: el número se guarda en los proyectos, así que nunca se cambia ni se inserta en medio.
-   - Device **propio de este fork**: numerado desde 250 hacia abajo (`TEXTURE_SYNTH = 250`, `LOOP_PLAYER = 249`, el siguiente 248). Así no choca con los oficiales que vengan.
+   - Device **propio de este fork**: numerado desde 250 hacia abajo (`TEXTURE_SYNTH = 250`, `LOOP_PLAYER = 249`, `GENSEQ = 248`, el siguiente 247). Así no choca con los oficiales que vengan.
    - Device **oficial** (al integrar una versión de Befaco): detrás del último oficial, antes de los propios.
 2. **Tamaños**: propio, subir `OWN_DEVICES`; oficial, `OFFICIAL_DEVICES` = último oficial + 1. `MAX_DEVICES_2` sale de los dos, y los `static_assert` avisan si algo no cuadra.
 3. **`deviceList`**: posición en la lista, dentro de su categoría.
@@ -97,6 +97,20 @@ Igual que un device, pero con estas piezas:
   - **Golpes de BEATS**: `findHits` lee el sample entero (decenas de ms), así que se buscan al cargar el slot (`reload__`) y se guardan en PSRAM. Quien cargue un slot de LOOP tiene que mandar `reload__`.
   - **TONES**: su memoria (86 KB por pista más 16 KB comunes, RAM2) se pide la primera vez que se usa y se devuelve al borrar el device. Máximo `LoopTones::VOICES` (2); sin memoria suena como BEATS. El trabajo de cada frame se reparte en los 16 bloques del salto: no juntarlo, o el pico corta el audio. Lo lento es leer el loop de la PSRAM, y crece con la afinación: cada lectura cuenta `heavy` pasos (estimado, sin medir). Por eso PITCH se queda en una octava arriba y abajo (0..24, centro 12).
   - Pruebas: `bash tests/host/run.sh`.
+- **Slicer con WARP** (`loopPlayer`, `voice.h`): MODE 5 a 7 (`WARP_REPITCH`...) son el loop entero a tempo, en el orden de `LoopCore::Mode`; se guardan en los proyectos.
+  - `warp` (`AudioSynthLoop` con entradas) va entre `wave` y la envolvente y deja pasar los bloques tal cual cuando no hay WARP: los slices salen idénticos bit a bit.
+  - `LoopClock` (`voice.h`) lleva los golpes, el sample puesto y los tics, y lo comparten LOOP y el Slicer. LENGTH, aquí, siempre AUTO.
+  - DECAY 100 es HOLD (sustain a 1): lo apagan el stop y el mute con `stopLoop()` desde `stopSdOneShots`.
+  - `calcMod` limita la modulación de MODE a los cinco modos de siempre: con el máximo nuevo, los proyectos guardados sonarían distinto.
+  - **Probado en emulador; sin probar en el Ark y sin medir.**
+- **GENSEQ** (`GenSeq`, `voice.h`, número 248; CV): secuenciador generativo. La lógica es C++ sin Arduino, `lib/Audio/gen_core` (STEP y TURING); `genSeq.h` la llama y manda las notas. Los órdenes de MODE, SPEED y SCALE se guardan en los proyectos: lo nuevo, al final.
+  - **Reloj**: `genSeqTic()` va al final de `ticProcess()` y de `play()`, no en la rejilla: con tresillos la rejilla no da un tic por tic. Va después de `grid()`, con los plocks del step ya puestos. `resetSeq()` (PLAY, reset, RESET del patrón) lo vuelve a empezar. En mute sigue contando.
+  - **Notas**: `playSynth()` de su track (CV, gate, MIDI) y, con OUT = track, `cvRecorderSend()`, sin cuantizar otra vez. `ownPatternTriggers()` es false: los steps de su patrón no suenan.
+  - **Nota mandada a otro track**: `liveHold()` la mantiene en cada tic, así un step de ese patrón la acaba antes de tocar (si no, quedaría una nota MIDI colgada). `liveHeld()` dice si sigue siendo la suya. `genSeqEnd()` la acaba antes de borrar el device o mover tracks.
+  - **TURING y STEP tienen otros parámetros en dos sitios** (`GenSeq::turingParam_`): en `deviceParams[1]` y `[2]`, TURING guarda RANGE y OCTAVE, y STEP, PATTERN y DENSITY. Lo del otro modo espera en `fxParams[0..1]`. Al girar MODE a mano, `genModeTurned()` los cambia e invierte RANDOM/LOCK. Manda el MODE de la escena (`genTuring()`), no un plock ni una modulación: con esos suena el otro modo con los mismos valores. Un plock o una modulación de PATTERN pasa a serlo de RANGE, y al revés.
+  - **Orden en pantalla** de TURING: `turingPage`, en `devPageParam()`. TURING no tiene tercera página: preguntar con `loopPage()`, no con `HAS_LOOP_PAGE`. Reconocer GENSEQ por `isGenSeq()`: ENVELOPE usa el mismo bit.
+  - **PATTERN es también el inicio del registro** de TURING: un GENSEQ nuevo recibe uno al azar (`initLoopPage()`).
+  - **Probado en emulador; sin probar en el Ark y sin medir.**
 - **ENVELOPE con LOOP y CONT** (`Envelope`, `voice.h`; DSP en `lib/Audio/env_core`, sin Arduino, con `effect_loopenv` encima):
   - Con LOOP en OFF y sin modulación CONT suenan las dos envolventes de siempre, sin cambios. En una nota con LOOP, o con CONT en ATTACK, DECAY, SUSTAIN, RELEASE o LIN / EXP (`coreNeeded`), entra `EnvCore` desde el nivel que hubiera. AMP y OFFSET con CONT van sobre los DC, con 10 ms entre valores.
   - **LOOP es el primer param del FX**, que un CV no tiene: `HAS_LOOP_PAGE` en `getInfo()` abre la tercera página, y `sendParam(t, 8, …)` llega al device como `loop__`. `playSynth` lo manda antes de la nota, así que los plocks y la modulación S&H funcionan.

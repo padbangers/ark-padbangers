@@ -14,7 +14,7 @@
 #define PSRAM_SIZE (16 * 1024 * 1024)  // 16MB (2 chips)
 
 // Declaración externa del TFT
-extern ST7735_t3 tft;
+extern ArkTft tft; // hardware.h
 
 namespace PSRAMTest {
 

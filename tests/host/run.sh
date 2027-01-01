@@ -1,5 +1,5 @@
 #!/bin/bash
-# Host tests of the DSP of TEXTURE, LOOP and ENVELOPE and of the recording cores. With a folder as argument, also writes the listening demos there:
+# Host tests of the DSP of TEXTURE, LOOP, ENVELOPE and GENSEQ and of the recording cores. With a folder as argument, also writes the listening demos there:
 #   bash tests/host/run.sh [folder]
 set -e
 cd "$(dirname "$0")"
@@ -17,6 +17,8 @@ g++ -std=c++17 -O2 -Wall -Wextra -fsanitize=undefined test_env.cpp "$out/env_cor
 g++ -std=c++17 $flags -fsanitize=undefined,address test_record.cpp -o "$out/record"
 "$out/record"
 "$out/env"
+g++ -std=c++17 $flags -fsanitize=undefined,address ../../lib/Audio/gen_core.cpp test_gen.cpp -o "$out/gen"
+"$out/gen"
 if [ -n "$1" ]; then
   g++ -std=c++17 -O2 -Wall -Wextra -fsanitize=undefined render_texture.cpp "$out/core.o" "$out/waves.o" -o "$out/render"
   "$out/render" "$1"

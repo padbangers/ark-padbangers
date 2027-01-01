@@ -108,12 +108,41 @@ const int pwmResolution = 10;  // Resolución de 10 bits (0-1023)
 
 #include "st7735_t3_font_Arial.h"
 #include <st7735_t3_font_ArialBold.h>
+#include <st7735_t3_font_Roboto.h>
 
 uint16_t my_frame_buffer[160*128];
 
 bool displayNeedsUpdate;
 // Inicialización del objeto TFT usando SPI1
-ST7735_t3 tft = ST7735_t3(TFT_CS, TFT_DC, TFT_MOSI, TFT_SCLK, TFT_RST);
+// Tema Padbangers: además de los colores, letra estrecha suavizada y formas propias (parámetros, pasos, vúmetros...).
+// Lo pone applyUiTheme(); el dibujo de cada forma está en tft.h, en las ramas if(uiPad)
+bool uiPad = false;
+
+// La pantalla: con el tema Padbangers, cada Arial se cambia por una Roboto Condensed. Así todas las pantallas
+// cambian de letra sin tocar sus setFont.
+class ArkTft : public ST7735_t3
+{
+public:
+    using ST7735_t3::ST7735_t3;
+    void setFont(const ILI9341_t3_font_t& f); // fuera de la clase: una función inline no puede llevar FLASHMEM
+};
+
+FLASHMEM
+void ArkTft::setFont(const ILI9341_t3_font_t& f)
+{
+    const ILI9341_t3_font_t* font_ = &f;
+    if(uiPad)
+    {
+        PROGMEM static const ILI9341_t3_font_t* const swap[10][2] = {
+            {&Arial_8, &Roboto_9}, {&Arial_9, &Roboto_10}, {&Arial_10, &Roboto_11}, {&Arial_11, &Roboto_12}, {&Arial_12, &Roboto_12},
+            {&Arial_8_Bold, &Roboto_9_Bold}, {&Arial_9_Bold, &Roboto_10_Bold}, {&Arial_10_Bold, &Roboto_11_Bold},
+            {&Arial_11_Bold, &Roboto_12_Bold}, {&Arial_12_Bold, &Roboto_12_Bold}};
+        for(uint8_t i = 0; i < 10; i++) if(swap[i][0] == font_) { font_ = swap[i][1]; break; }
+    }
+    ST7735_t3::setFont(*font_);
+}
+
+ArkTft tft = ArkTft(TFT_CS, TFT_DC, TFT_MOSI, TFT_SCLK, TFT_RST);
 #include "bootLogo.h"
 
 PROGMEM
@@ -188,8 +217,17 @@ const UiTheme uiThemes[] = {
     {"C. Blind", 0x2945, 0xFFFF, 0x0396, 0xC200, 0x2104, 0x4208, 0x94B2, 0xC618, 0xFF92, 0x94B2, 0xFDA0, 0x0000, 0x39C7, 0x94B2, 0xC618, 0x02D2, 0x837F, 0x55BD, 0xAF3F, 0xE220, 0xFF92, 0xFFFF, 0xFDA0, 0x528A, 0x528A, 0x8410, 0xFDA0, 0x55BD, 0xFF92, 0xE220, 0x55BD, 0x2945, 0xFFFF, 0xFDA0, 0xFDA0, 0x6B4D, 0xC200},
     {"Pinky", 0xC88F, 0xFFFF, 0x68FA, 0x6004, 0x3844, 0x4886, 0xB453, 0xF65B, 0xFF89, 0xB453, 0xFF89, 0x0000, 0x5948, 0xB453, 0xF65B, 0xA08B, 0x8AFE, 0xFAF5, 0xAFFE, 0xFA8A, 0xFF89, 0xFFFF, 0xFF89, 0x894B, 0x7849, 0xFAF5, 0xFF89, 0xFAF5, 0xFF89, 0xFA8A, 0xFAF5, 0xB453, 0xA63F, 0xFFFF, 0xFAF5, 0x5948, 0x781F},
     {"Brighty", 0x2104, 0xFFFF, 0x797F, 0xE006, 0x2104, 0x3186, 0xA514, 0xE71C, 0xFF20, 0xA514, 0xFF20, 0x0000, 0x4A49, 0xA514, 0xE71C, 0xD2C0, 0xA27F, 0xFBC0, 0xC47F, 0xF945, 0xFF20, 0xFFFF, 0xFF20, 0x2104, 0x0000, 0xFF20, 0x07E8, 0x07E0, 0xFFE0, 0xF800, 0xFA40, 0x2104, 0xFFFF, 0xFF20, 0xFF20, 0x4A49, 0xFFFF},
+    {"Padbangers", 0x18C4, 0xFFFF, 0x8AC0, 0xC8A1, 0x18C4, 0x39C8, 0x8452, 0xB5F8, 0xFE26, 0x8452, 0xF9A4, 0x0000, 0x39C8, 0x8452, 0xB5F8, 0x1B47, 0x567F, 0xF9A4, 0xFE26, 0xF9A4, 0xFE26, 0xFFFF, 0xF9A4, 0x39C8, 0x39C8, 0xFFFF, 0xF9A4, 0x46EF, 0xFE26, 0xF9A4, 0xFFFF, 0x39C8, 0xFFFF, 0xFFFF, 0xF9A4, 0x39C8, 0xFC63},
 };
 const uint8_t UI_THEME_COUNT = sizeof(uiThemes) / sizeof(uiThemes[0]);
+const uint8_t UI_THEME_PADBANGERS = 6; // su posición, la que se guarda
+// Colores que solo usa el tema Padbangers
+const uint16_t PAD_FILL = 0xC8A1;   // rojo de lo elegido, más oscuro que el de los valores para leer encima el texto blanco
+const uint16_t PAD_STEP = 0x2966;   // paso encendido, tecla
+const uint16_t PAD_PLAY = 0x46EF;   // lo que suena ahora
+const int16_t PAD_BAR_W = 69;       // barra de un parámetro, dentro de su ficha (drawPadTile, tft.h)
+inline int16_t padBarX(uint8_t i) { return i % 2 == 0 ? 5 : 86; } // i: 0-3, izquierda y derecha
+const uint16_t PAD_LOCKED = 0xFE26; // P-lock
 
 uint16_t UiHeader;
 uint16_t UiHeaderText;
@@ -234,6 +272,7 @@ void applyUiTheme()
 {
     if(uiTheme >= UI_THEME_COUNT) { uiTheme = 0; uiBold = true; } // EEPROM sin este ajuste: Classic en negrita
     const UiTheme& theme = uiThemes[uiTheme];
+    uiPad = uiTheme == UI_THEME_PADBANGERS;
     UiHeader = theme.UiHeader;
     UiHeaderText = theme.UiHeaderText;
     UiHeaderPending = theme.UiHeaderPending;
@@ -272,6 +311,9 @@ void applyUiTheme()
     UiMacroTrack = theme.UiMacroTrack;
     UiModMark = theme.UiModMark;
 }
+inline uint16_t valueText() { return uiPad ? White : Green; }       // valor escrito en una lista o un campo
+inline uint16_t playColor() { return uiPad ? PAD_PLAY : Green; }     // lo que suena, está cargado o ha ido bien
+
 const uint16_t VeryDarkGrey = 0x2104;    /*  32,  32,  32 */
 
 const uint16_t Navy = 0x000F;      /*   0,   0, 128 */

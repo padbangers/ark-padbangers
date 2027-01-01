@@ -280,15 +280,18 @@ FLASHMEM static void cvTrackBlock(uint8_t t, CvTake& r)
     else if(r.wait == 0 && !r.gate.high && r.hold == 0) cvNoteOff(t, r);
 }
 
-// ends the note that the CV Recorder of a track has sent
+// ends the note that the CV Recorder or the GENSEQ of a track has sent. Those two take no notes themselves
+FLASHMEM static bool cvSender(uint8_t t) { return chan[t].device == CV_RECORDER || chan[t].device == GENSEQ; }
 FLASHMEM static void cvSentOff(uint8_t t)
 {
     if(cvSentTo[t] == 0) return;
     uint8_t to = cvSentTo[t] - 1;
     cvSentTo[t] = 0;
-    if(chan[to].device == CV_RECORDER) to = t;      // the two tracks have changed places
-    if(chan[to].device == CV_RECORDER) return;
-    if(deviceInfo[to] & IS_CHORDS) seq.liveHold(to, false);
+    if(cvSender(to)) to = t;        // the two tracks have changed places
+    if(cvSender(to)) return;
+    const bool gen = chan[t].device == GENSEQ;
+    if(gen && !seq.liveHeld(to)) return;
+    if(gen || (deviceInfo[to] & IS_CHORDS)) seq.liveHold(to, false);
     seq.playSynth(to, false);
 }
 
@@ -319,7 +322,7 @@ FLASHMEM static void cvRecorderBlock()
     if(!any) padsActive &= ~PADS_CV;
 }
 
-// the CV Recorder of a track sends a note (end of sequencer::playSynth). true: only inside, the gate output stays off
+// the CV Recorder or the GENSEQ of a track sends a note (end of sequencer::playSynth). true: only inside, the gate output stays off
 FLASHMEM bool cvRecorderSend(uint8_t t, bool on)
 {
     const uint8_t out = cvParam(t, CvRecorder::param_::out);
@@ -327,14 +330,17 @@ FLASHMEM bool cvRecorderSend(uint8_t t, bool on)
     if(out == 0) return false;
     bitClear(triggOut, t);
     const uint8_t to = out - 1;
-    if(!on || chan[to].device == CV_RECORDER || (bitRead(seq.mute, to) && !seq.fill[to])) return true;
-    seq.liveStart(to, deviceInfo[to] & IS_CHORDS);
+    if(!on || cvSender(to) || (bitRead(seq.mute, to) && !seq.fill[to])) return true;
+    const bool gen = chan[t].device == GENSEQ;
+    if(gen) for(uint8_t& s : cvSentTo) if(s == to + 1) s = 0;       // of another one: it ends here
+    seq.liveStart(to, gen || (deviceInfo[to] & IS_CHORDS));
     seq.note[to] = seq.note[t];
-    if(chan[to].followProjectScale != 0) seq.note[to] = quantize(seq.note[to], projectScale[chan[to].followProjectScale]);
+    if(!gen && chan[to].followProjectScale != 0) seq.note[to] = quantize(seq.note[to], projectScale[chan[to].followProjectScale]);
     seq.velocity[to] = seq.velocity[t];
     seq.slide[to] = seq.slide[t];
     cvSentTo[t] = to + 1;
     seq.playSynth(to, true);
+    if(gen) seq.liveHold(to, true);
     return true;
 }
 

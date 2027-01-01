@@ -188,6 +188,7 @@ void utilSdVoiceTest()
 #endif
 #include "UI.h"
 #include "tft.h"
+#include "devicePicker.h"
 #include "recorder.h"
 #include "routingMatrix.h"
 
@@ -508,6 +509,7 @@ void loop()
       {
         case ENVELOPE ...LFO_DEVICE:
         case CV_RECORDER:
+        case GENSEQ:
           trackOutCv[t] = -(waves[t]->getVal());
           break;
 

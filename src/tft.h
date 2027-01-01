@@ -80,8 +80,81 @@ inline int16_t getColInsetBipolar(int col, int totalW)
 FLASHMEM
 uint16_t darkBarTrack()
 {
+    if(uiPad) return UiCell;
     const bool darkTheme = (UiHeader >> 11) < 8;  // cabecera oscura
     return darkTheme ? ((UiTrack >> 1) & 0x7BEF) + ((UiTrack >> 2) & 0x39E7) : UiTrack;
+}
+
+// ─── Tema Padbangers ────────────────────────────────────────────────────────
+// Las formas del tema: parámetros en fichas con el nombre grande y su barra, pasos llenos, vúmetros continuos.
+// Barra de 7 px con un tirador. Bipolar: desde una marca en el centro.
+FLASHMEM
+void drawPadBar(int16_t x, int16_t y, int16_t w, int16_t val, int16_t maxVal, uint16_t color, bool bipolar)
+{
+    if(maxVal <= 0) return;
+    const int16_t knob = x + (int32_t)constrain(val, (int16_t)0, maxVal) * (w - 1) / maxVal;
+    tft.fillRect(x, y, w, 7, UiTrack);
+    if(bipolar)
+    {
+        const int16_t center = x + (w - 1) / 2;
+        tft.fillRect(min(center, knob), y, abs(knob - center) + 1, 7, color);
+        tft.drawFastVLine(center, y - 1, 9, LightGrey);
+    }
+    else if(knob > x) tft.fillRect(x, y, knob - x + 1, 7, color);
+    tft.fillRect(constrain(knob - 1, x, x + w - 3), y - 1, 3, 9, White);
+}
+
+// Ficha de un parámetro de la mitad de abajo (i: 0-3, y: la de su fila); con marco si es el que se edita
+const int16_t PAD_TILE_W = 79, PAD_TILE_H = 24;
+FLASHMEM
+void drawPadTile(uint8_t i, int16_t y, bool selected)
+{
+    const int16_t x = i % 2 == 0 ? 0 : 160 - PAD_TILE_W;
+    tft.fillRect(x, y, PAD_TILE_W, PAD_TILE_H, UiCell);
+    if(selected) tft.drawRect(x, y, PAD_TILE_W, PAD_TILE_H, UiCellBorder);
+}
+
+// Acorta un valor (el nombre de un sample) para que quepa en w: primero sin la extensión y luego con ".." al final
+FLASHMEM
+static void fitPadValue(char* value, int16_t w)
+{
+    if(tft.strPixelLen(value) <= w) return;
+    char* ext = strrchr(value, '.');
+    if(ext != nullptr && ext != value && !isdigit((unsigned char)ext[1])) *ext = '\0';
+    if(tft.strPixelLen(value) <= w) return;
+    const int16_t room = w - tft.strPixelLen("..");
+    size_t len = strlen(value);
+    const size_t maxLen = len > 2 ? len - 2 : 0;   // los dos puntos ocupan el sitio de dos letras: no crece el buffer
+    while(len > 0 && (len > maxLen || tft.strPixelLen(value) > room)) value[--len] = '\0';
+    strcat(value, "..");
+}
+
+// Parámetro completo: el nombre, grande y centrado; mientras se mueve o se hace click (showValue), en su sitio el valor sobre rojo.
+// Si no cabe, baja de tamaño
+FLASHMEM
+void drawPadParam(uint8_t i, int16_t y, const char* name, char* value, bool selected, bool locked, bool showValue)
+{
+    const int16_t x = padBarX(i);
+    const int16_t w = PAD_BAR_W;
+    drawPadTile(i, y, selected);
+    for(int8_t last = strlen(value) - 1; last >= 0 && value[last] == ' '; last--) value[last] = '\0';
+    if(showValue && value[0] == '\0') showValue = false;
+    if(showValue) tft.fillRect(x - 4, y + 1, w + 8, 12, PAD_FILL);
+    const char* text = showValue ? value : name;
+    tft.setFont(showValue || uiBold ? Roboto_10_Bold : Roboto_10);   // de 10 px: quedan 3 libres hasta la barra
+    if(tft.strPixelLen(text) > w + 4) tft.setFont(Roboto_9);
+    if(showValue) fitPadValue(value, w + 4);
+    tft.setTextColor(locked ? PAD_LOCKED : White);
+    tft.setCursor(x + (w - tft.strPixelLen(text) + 1) / 2, y + 2);
+    tft.print(text);
+}
+
+// Color de la fila elegida (o de la franja de una de cada dos) en las listas
+FLASHMEM
+uint16_t menuRowColor(bool selected)
+{
+    if(uiPad) return selected ? PAD_FILL : Black;
+    return selected ? (DarkerGrey >> 1) & 0x7BEF : (DarkerGrey >> 2) & 0x39E7;
 }
 
 FLASHMEM
@@ -89,6 +162,8 @@ void drawParamBar(int16_t x, int16_t y, int16_t w, int16_t h,
                   int16_t val, int16_t maxVal, uint16_t color, 
                   uint8_t mode = 0, uint8_t radius = 3, uint16_t track)
 {
+    if(uiPad) { drawPadBar(x, y + (h - 7) / 2, w, val, maxVal, color, mode == 1); return; }
+
     uint16_t dim = (color >> 1) & 0x7BEF;
 
     tft.fillRoundRect(x, y, w, h, radius, track ? track : UiTrack);
@@ -295,6 +370,18 @@ void drawParamLine(int16_t x, int16_t y, int16_t w, int16_t val, int16_t maxVal,
                    uint8_t mode, bool hasMod, int16_t modVal)
 {
     drawParamBar(x, y - 4, w, 9, val, maxVal, color, mode);
+    if(uiPad)
+    {
+        if(hasMod)
+        {
+            // lo que la modulación mueve el valor: una raya debajo, desde el tirador hasta el valor que suena
+            const int16_t from = x + constrain(val, 0, maxVal) * (w - 1) / maxVal;
+            const int16_t to = x + constrain(modVal, 0, maxVal) * (w - 1) / maxVal;
+            const int16_t left = constrain(min(from, to) - 1, x, x + w - 3);
+            tft.fillRect(left, y + 4, min(max((int16_t)(abs(to - from) + 2), (int16_t)3), (int16_t)(x + w - left)), 2, UiModMark);
+        }
+        return;
+    }
 
     if(mode == 1)
     {
@@ -356,6 +443,7 @@ void printModSourceToBuffer(char* buffer, uint8_t modSource, bool index = false)
                 {
                     case ENVELOPE ...LFO_DEVICE:
                     case CV_RECORDER:
+                    case GENSEQ:
                         strcpy(buffer, chan[modSource - TRACK_OUT_1].devPresetName);
                         break;
                     default:
@@ -558,7 +646,7 @@ void printLfo(uint8_t cycles = 2)
     for(int i = 0; i < 157; i++)
     {
         y2 = (-graphData[i + 1] / 5) + center;
-        tft.drawLine(i + 1, y, i + 2, y2, UiScope);
+        tft.drawLine(i + 1, y, i + 2, y2, uiPad ? UiModMark : UiScope);
         y = y2;
     }
 }
@@ -656,7 +744,7 @@ FLASHMEM void printSlowOsc()
     //     x++;
     //     y = y2;
     // }
-    // tft.drawFastVLine((oscPos / zoomLento) + 1, DISPLAY_OFFSET + 2, 48, Green);
+    // tft.drawFastVLine((oscPos / zoomLento) + 1, DISPLAY_OFFSET + 2, 48, playColor());
 }
 
 FLASHMEM
@@ -777,6 +865,54 @@ FLASHMEM void printDecayToBuffer(char* buffer, float f)
 FLASHMEM void printPercentToBuffer(char* buffer, uint8_t val)
 {
     sprintf(buffer, "%.1f%%", val * (100.0f / 127.0f));
+}
+
+FLASHMEM
+void printGenSeqParam(char* buffer, uint8_t track, uint8_t param, uint8_t val)
+{
+    const bool turing = genTuring(track);
+    if(turing && param == GenSeq::turingRange) { sprintf(buffer, "%d st", min(val, GenSeq::fxMax(GenSeq::range))); return; }
+    if(turing && param == GenSeq::turingOctave) { sprintf(buffer, val == 3 ? "0 oct" : "%+d oct", min(val, (uint8_t)6) - 3); return; }
+    switch(param)
+    {
+        case GenSeq::mode:
+            strcpy(buffer, val == GenCore::TURING ? "TURING" : "STEP");
+            break;
+        case GenSeq::density:
+            sprintf(buffer, "%d/16", val);
+            break;
+        case GenSeq::length:
+            sprintf(buffer, "%d", min(val + 1, turing ? GenCore::TURING_STEPS : GenCore::STEPS));
+            break;
+        case GenSeq::chance:
+            if(!turing) { sprintf(buffer, "%d %%", val * 100 / 127); break; }
+            {
+                // probabilidad de que el loop cambie en cada paso; en los extremos no cambia
+                const float p = GenCore::flipChance(val * (1.0f / 127.0f));
+                if(p <= 0.0f) strcpy(buffer, "LOOP");
+                else if(p >= 1.0f) strcpy(buffer, "LOOP x2");
+                else sprintf(buffer, "%d %%", max(1, (int)(200.0f * min(p, 1.0f - p) + 0.5f)));
+            }
+            break;
+        case GenSeq::speed:
+        {
+            static const char speeds[GenCore::SPEEDS][6] PROGMEM = {"1/2", "1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32", "1/32T"};
+            strcpy(buffer, speeds[min(val, GenCore::SPEEDS - 1)]);
+        }
+            break;
+        case GenSeq::scale:
+            if(val == GenSeq::OFF) strcpy(buffer, turing ? "OFF" : "HUNG.MINOR");
+            else if(val < GenSeq::FIRST) strcpy(buffer, val == GenSeq::MAIN ? "MAIN" : val == GenSeq::AUX ? "AUX" : "CHORD");
+            else strcpy(buffer, scaleName[min(val - GenSeq::FIRST, MAX_SCALES)]);
+            break;
+        case GenSeq::out:
+            if(val == 0) strcpy(buffer, "EXT");
+            else sprintf(buffer, "T%d", val);
+            break;
+        default:
+            sprintf(buffer, "%d", val + 1);
+            break;
+    }
 }
 
 FLASHMEM
@@ -1683,13 +1819,26 @@ void printDeviceParamToBuffer(char* buffer, uint8_t track, uint8_t param)
                         case 4:
                             strcpy(buffer, "REPEAT");
                             break;
+                        case 5:
+                            strcpy(buffer, "WARP REPITCH");
+                            break;
+                        case 6:
+                            strcpy(buffer, "WARP BEATS");
+                            break;
+                        case 7:
+                            strcpy(buffer, static_cast<loopPlayer*>(waves[selTrack])->tonesFull() ? "FULL>BEATS" : "WARP TONES");
+                            break;
                     }
                     break;   
                 case loopPlayer::param_::setPitch:
-                    sprintf(buffer, "%d st", val -60);
+                    if(loopPlayer::isRepitch(trkScn[selTrack][loopPlayer::param_::selectLoopPlayMode])) strcpy(buffer, "BY TEMPO");
+                    else if(loopPlayer::isWarp(trkScn[selTrack][loopPlayer::param_::selectLoopPlayMode]))
+                        sprintf(buffer, "%d st", constrain(val - 60, -loopPlayer::WARP_OCTAVE, +loopPlayer::WARP_OCTAVE));
+                    else sprintf(buffer, "%d st", val -60);
                     break;  
                 case loopPlayer::param_::decay:
-                    sprintf(buffer, "%d%%", val);
+                    if(val >= 100 && loopPlayer::isWarp(trkScn[selTrack][loopPlayer::param_::selectLoopPlayMode])) strcpy(buffer, "HOLD");
+                    else sprintf(buffer, "%d%%", val);
                     break;  
                 case loopPlayer::param_::djFilter:
                     if(val < 63)
@@ -1700,6 +1849,9 @@ void printDeviceParamToBuffer(char* buffer, uint8_t track, uint8_t param)
                     sprintf(buffer, "OFF");
                     break;
             }
+            break;
+        case GENSEQ:
+            printGenSeqParam(buffer, track, param, val);
             break;
         case LOOP_PLAYER:
             switch(param)
@@ -1825,6 +1977,13 @@ void printDevFxParamToBuffer(char* buffer, uint8_t track, uint8_t param)
     }
     else tft.setTextColor(Green); // Yellow);
 
+    if(chan[track].device == GENSEQ)
+    {
+        if(param == GenSeq::range) sprintf(buffer, "%d %%", val * 100 / GenCore::RANGE_);
+        else if(param == GenSeq::octave) sprintf(buffer, val == 3 ? "0 oct" : "%+d oct", val - 3);
+        else sprintf(buffer, "%d %%", max(val, 1));
+        return;
+    }
     if(deviceInfo[track] & HAS_LOOP_PAGE)
     {
         static const char modes[EnvCore::MODES][5] PROGMEM = {"OFF", "GATE", "FREE"};
@@ -2154,6 +2313,7 @@ void printModSource(uint8_t modSource, bool index = false)
                 {
                     case ENVELOPE ...LFO_DEVICE:
                     case CV_RECORDER:
+                    case GENSEQ:
                         tft.print(chan[modSource - TRACK_OUT_1].devPresetName);
                         break;
                     default:
@@ -2208,8 +2368,8 @@ void printModSource(uint8_t modSource, bool index = false)
 const int16_t HEADER_H = 17;
 const int16_t HEADER_TEXT_Y = 9;
 // El texto oscuro sobre cabecera clara pierde fuerza con la fuente fina: ahí va en negrita
-// Con la negrita del tema activada (uiBold) todo va en negrita.
-#define HEADER_FONT ((uiBold || UiHeaderText == Black) ? Arial_12_Bold : Arial_12)
+// Con la negrita del tema activada (uiBold) todo va en negrita; en Padbangers, la cabecera siempre.
+#define HEADER_FONT ((uiBold || uiPad || UiHeaderText == Black) ? Arial_12_Bold : Arial_12)
 // Nombres de parametros y valores de devices, MOD, Monitor, Mixer, Chord y compresor
 #define PARAM_FONT (uiBold ? Arial_9_Bold : Arial_9)
 // Selector S&H / CONT de MOD
@@ -2235,8 +2395,121 @@ inline uint16_t textHash(const char* s)
 }
 
 uint8_t recHeader();             // recorder.h
+uint8_t recSampleBar(uint8_t width);
 extern bool recBlink;
+bool pickOpen();                 // devicePicker.h
+void pickHeader();
+void pickEnter(bool fx);
 void recPrint(char* buffer, uint16_t id);
+
+// separadores de la cabecera: líneas del color del fondo; en Padbangers, la primera casilla es una ficha roja
+FLASHMEM
+void headerFirstCell()
+{
+    if(uiPad) tft.fillRect(0, 0, 29, HEADER_H, PAD_FILL);
+    else tft.drawFastVLine(39, 0, HEADER_H, Black);
+}
+
+FLASHMEM
+void headerDivider(int16_t x)
+{
+    if(!uiPad) tft.drawFastVLine(x, 0, HEADER_H, Black);
+}
+
+// Cabecera de Padbangers: ficha roja con la pista, el título a la izquierda y a la derecha patrón, paso y escena.
+// false: la página tiene la suya. sceneX: dónde empieza la escena, para que parpadee al grabar
+FLASHMEM
+static bool printPadHeader(bool filled, int16_t& sceneX)
+{
+    char title[MAX_PROJECT_NAME_LENGTH + 8] = "";
+    char right[16];
+    const bool cluster = clusterMode == true;
+    const uint16_t list = menu.getCurrentMenu()->id;
+    bool tag = true, project = false, step = false;
+    const uint8_t patt = seq.actPatt[masterSelect ? MASTER_TRACK : selTrack] + 1;
+    switch(selMenu)
+    {
+        case DEVICE_SETTINGS ...DEVICE_OUT:
+        case DEVICE_MENU:
+        case MIXER_MENU:
+        case MOD_MENU ...MOD_AMOUNT:
+        case MONITOR_MENU ...TRACK_MONITOR:
+            if(masterSelect) strcpy(title, selMenu == DEVICE_MENU ? "COMPRESSOR" : "MASTER TRK");
+            else
+            {
+                // el nombre del FX en los mismos casos que en la cabecera de siempre
+                const bool fxInDevice = selMenu == DEVICE_MENU && selPage == 2 && !(deviceInfo[selTrack] & HAS_LOOP_PAGE);
+                const bool fxInMod = selMenu >= MOD_MENU && selMenu <= MOD_AMOUNT
+                    && selParam >= DEV_FX_1_PARAM && selParam <= DEV_FX_4_PARAM && (fxInfo[selTrack] & IS_DEVICE);
+                snprintf(title, sizeof(title), "%.*s", MAX_PROJECT_NAME_LENGTH, fxInDevice || fxInMod ? devFxName[chan[selTrack].devFx] : chan[selTrack].devPresetName);
+            }
+            break;
+        case PROJECT_MENU ...PROJECT_NAME:
+        case SEQUENCER_MENU:
+            project = true;
+            snprintf(title, sizeof(title), "%.*s", MAX_PROJECT_NAME_LENGTH, prj.name);
+            break;
+        case MACRO_MENU:
+            strcpy(title, "MACROS");
+            break;
+        case PART_SELECT_MENU:
+        case ROUTING_MATRIX:
+            return false;
+        default:
+            if(!cluster && specialUi && (selMenu == SAMPLES_ON_MICROSD || selMenu == SAMPLES_ON_MICROSD_2
+                || selMenu == SCOPE_MENU || selMenu == TUNER_MENU || selMenu == MIDI_MONITOR)) return false;
+            if(cluster && list == FX_SEND_MENU) { tag = false; strcpy(title, clusterPage == 0 ? "DELAY" : "REVERB"); }
+            else if(cluster && list == MIXER_CONFIG) { tag = false; strcpy(title, "MIXER CONFIG"); }
+            else if(cluster && list == LFO_MENU) strcpy(title, "LFO / ARP");
+            else
+            {
+                step = true;
+                sprintf(title, "P%02d", patt);
+            }
+            break;
+    }
+
+    int16_t x = 6;
+    tft.setFont(HEADER_FONT);
+    if(tag)
+    {
+        char box[6];
+        headerFirstCell();
+        if(project && lastProject != 0) sprintf(box, "%03d", lastProject);
+        else if(project) strcpy(box, "---");
+        else if(masterSelect) strcpy(box, "MST");
+        else sprintf(box, "T%02d", selTrack + 1);
+        tft.setCursor((30 - tft.strPixelLen(box)) / 2, HEADER_TEXT_Y - 6);
+        tft.print(box);
+        x = 34;
+    }
+
+    sceneX = 160;
+    int16_t titleY = HEADER_TEXT_Y - 6;
+    if(!project)
+    {
+        tft.setFont(Roboto_10);
+        tft.setTextColor(filled ? White : LightGrey);
+        sprintf(right, "X%02d", selScene + 1);
+        sceneX = 156 - tft.strPixelLen(right);
+        tft.setCursor(sceneX, HEADER_TEXT_Y - 4);
+        tft.print(right);
+        sprintf(right, step ? "S%02d" : "P%02d", step ? selStep + 1 : patt);
+        const int16_t px = sceneX - 5 - tft.strPixelLen(right);
+        tft.setCursor(px, HEADER_TEXT_Y - 4);
+        tft.print(right);
+        sceneX = min(sceneX, (int16_t)160);
+        tft.setFont(HEADER_FONT);
+        tft.setTextColor(UiHeaderText);
+        if(tft.strPixelLen(title) > px - 4 - x) { tft.setFont(Roboto_10_Bold); titleY += 2; }   // en la misma línea
+        fitPadValue(title, px - 4 - x);
+    }
+    else fitPadValue(title, 156 - x);
+    for(int8_t last = strlen(title) - 1; last >= 0 && title[last] == ' '; last--) title[last] = '\0';
+    tft.setCursor(x, titleY);
+    tft.print(title);
+    return true;
+}
 
 FLASHMEM
 void printHeader()
@@ -2264,17 +2537,21 @@ void printHeader()
 
     uint8_t trk = masterSelect ? MAX_TRACKS : selTrack;
     uint8_t progress = ((seq.pos[MASTER_TRACK] + 1) * 160) / (pat[seq.actPatt[MASTER_TRACK]].master.size + 1);
-    if(seq.liveRecord == LIVE_RECORD_ON)
+    // Padbangers: Sample REC fills the header behind its fields; the green line of the pattern stays above it
+    const uint8_t recBar = recSampleBar(160);
+    if(recBar != 0) tft.fillRect(0, 0, recBar, HEADER_H, Red);
+    if(recBar == 0 && seq.liveRecord == LIVE_RECORD_ON)
     {
         tft.fillRect(0, 0, progress, HEADER_H, UiWarningBg);
     }
-    else if(seq.actPatt[trk] != seq.nextPatt[trk])
+    else if(recBar == 0 && seq.actPatt[trk] != seq.nextPatt[trk])
     {
         tft.fillRect(0, 0, progress, HEADER_H, UiHeaderPending);
     }
     else 
     {
         tft.setOrigin(0, 0);
+        if(uiPad) tft.fillRect(0, 0, 160, 2, PAD_STEP);
         tft.drawFastHLine(0, 0, progress, Green);
         tft.drawFastHLine(0, 1, progress, Green);
         tft.setOrigin(0, 2);
@@ -2286,14 +2563,24 @@ void printHeader()
 
     tft.setTextColor(UiHeaderText);
     tft.setFont(HEADER_FONT);
-    switch(selMenu)
+    int16_t sceneX = 120;
+    const bool filled = recBar != 0 || seq.liveRecord == LIVE_RECORD_ON || seq.actPatt[trk] != seq.nextPatt[trk];
+    const bool pick = pickOpen();
+    const bool padHeader = !pick && uiPad && printPadHeader(filled, sceneX);
+    if(pick) pickHeader();
+    else if(padHeader)
+    {
+        sceneShown = sceneX < 160;
+        sprintf(buffer, "X%02d", selScene + 1);
+    }
+    else switch(selMenu)
     {
         case DEVICE_SETTINGS ...DEVICE_OUT:
         case DEVICE_MENU:
         case MIXER_MENU:
         case MOD_MENU ...MOD_AMOUNT:
         case MONITOR_MENU ...TRACK_MONITOR:
-            tft.drawFastVLine(39, 0, HEADER_H, Black);
+            headerFirstCell();
             tft.setCursor(20, HEADER_TEXT_Y, true);
 
             if(masterSelect == false)
@@ -2331,7 +2618,7 @@ void printHeader()
 
         case PROJECT_MENU ...PROJECT_NAME:
         case SEQUENCER_MENU:
-            tft.drawFastVLine(39, 0, HEADER_H, Black);
+            headerFirstCell();
             tft.setCursor(19, HEADER_TEXT_Y, true);
 
             if(lastProject != 0)
@@ -2352,8 +2639,8 @@ void printHeader()
             break;
         case MACRO_MENU:
             // track y patrón, como en la cabecera general, y MACROS en lo que queda
-            tft.drawFastVLine(39, 0, HEADER_H, Black);
-            tft.drawFastVLine(79, 0, HEADER_H, Black);
+            headerFirstCell();
+            headerDivider(79);
             tft.setCursor(20, HEADER_TEXT_Y, true);
             if(masterSelect == false) sprintf(buffer, "T%02d", selTrack + 1);
             else sprintf(buffer, "MST");
@@ -2391,7 +2678,7 @@ void printHeader()
                 }
                 else if(currentMenu->id == LFO_MENU)
                 {
-                    tft.drawFastVLine(39, 0, HEADER_H, Black);
+                    headerFirstCell();
                     tft.setCursor(20, HEADER_TEXT_Y, true);
                     
                     if(masterSelect == false)
@@ -2404,9 +2691,9 @@ void printHeader()
                 }
                 else if(currentMenu->id == TEMPO_MENU)
                 {
-                    tft.drawFastVLine(39, 0, HEADER_H, Black);
-                    tft.drawFastVLine(79, 0, HEADER_H, Black);
-                    tft.drawFastVLine(119, 0, HEADER_H, Black);
+                    headerFirstCell();
+                    headerDivider(79);
+                    headerDivider(119);
                     tft.setCursor(20, HEADER_TEXT_Y, true);
 
                     if(masterSelect == false)
@@ -2458,9 +2745,9 @@ void printHeader()
             }
             else
             {
-                tft.drawFastVLine(39, 0, HEADER_H, Black);
-                tft.drawFastVLine(79, 0, HEADER_H, Black);
-                tft.drawFastVLine(119, 0, HEADER_H, Black);
+                headerFirstCell();
+                headerDivider(79);
+                headerDivider(119);
                 tft.setCursor(20, HEADER_TEXT_Y, true);
                 
                 if(masterSelect == false)
@@ -2482,8 +2769,7 @@ void printHeader()
             break;
     }
 
-    // Padbangers: while something is being recorded (recorder.h) the scene, X01, blinks slowly: red, or orange until the
-    // bar starts. The pages without it have a dot
+    // Padbangers: the scene, X01, blinks slowly: orange while a recording waits for the bar, red while the CV Recorder records. The pages without it have a dot
     const uint8_t rec = recHeader();
     if(rec != 0)
     {
@@ -2491,13 +2777,15 @@ void printHeader()
         if(!sceneShown)
         {
             tft.fillRoundRect(150, 0, 10, 10, 2, Black);
-            tft.fillRoundRect(152, 2, 6, 6, 3, color);
+            tft.fillRoundRect(152, 2, 6, 6, 3, uiPad && rec != 2 ? PAD_LOCKED : color);
         }
         else if(recBlink)
         {
-            tft.fillRect(120, 0, 40, HEADER_H, color);
+            if(padHeader) tft.setFont(Roboto_10);
+            tft.fillRect(padHeader ? sceneX - 4 : 120, 0, padHeader ? 164 - sceneX : 40, HEADER_H, padHeader ? (rec == 2 ? PAD_FILL : PAD_LOCKED) : color);
             tft.setTextColor(rec == 2 ? White : Black);
-            tft.setCursor(139, HEADER_TEXT_Y, true);
+            if(padHeader) tft.setCursor(sceneX, HEADER_TEXT_Y - 4);
+            else tft.setCursor(139, HEADER_TEXT_Y, true);
             tft.print(buffer);
             tft.setTextColor(UiHeaderText);
         }
@@ -2524,6 +2812,20 @@ FLASHMEM void printCirclePage(uint8_t currentPage, uint8_t pages)
     const int16_t dotSize = 5;
     const int16_t dotRadius = 2;
     const int16_t y = 121;
+    if(uiPad)
+    {
+        // puntos blancos; el de la página que se ve, alargado
+        const int16_t dot = 4, gap = 4, active = 12;
+        int16_t px = (160 - (pages * (dot + gap) + active)) / 2;
+        for(uint8_t i = 0; i <= pages; i++)
+        {
+            const int16_t w = i == currentPage ? active : dot;
+            tft.fillRect(px + 1, 120, w - 2, dot, White);
+            tft.fillRect(px, 121, w, dot - 2, White);
+            px += w + gap;
+        }
+        return;
+    }
     int16_t x = (160 - (pages * dotStep + dotSize)) / 2;
     for(int i = 0; i <= pages; i++)
     {
@@ -2551,7 +2853,7 @@ void drawMacroCard(uint8_t id, int16_t x, int16_t y, const uint8_t* history, uin
     char label[5];
 
     // la caja es el color de celda del tema al 75 %
-    const uint16_t cardColor = ((UiCell >> 1) & 0x7BEF) + ((UiCell >> 2) & 0x39E7);
+    const uint16_t cardColor = uiPad ? UiCell : ((UiCell >> 1) & 0x7BEF) + ((UiCell >> 2) & 0x39E7);
     tft.fillRoundRect(x, y, CARD_W, CARD_H, 5, cardColor);
 
     // barra que sube y baja
@@ -2694,6 +2996,12 @@ FLASHMEM
 void drawVuUnlitH(int16_t x, int16_t y, int16_t w, int16_t h, float level, uint16_t unlitColor)
 {
     const int16_t leds = w / VU_SEG_STEP;
+    if(uiPad) // barra continua
+    {
+        const int16_t litPx = constrain((int16_t)(level * leds * VU_SEG_STEP + 0.5f), 0, leds * VU_SEG_STEP);
+        tft.fillRect(x + litPx, y, leds * VU_SEG_STEP - litPx, h, unlitColor);
+        return;
+    }
     const int16_t lit = vuLitLeds(level, leds);
     if(lit < leds) tft.fillRect(x + lit * VU_SEG_STEP, y, (leds - lit) * VU_SEG_STEP - 1, h, unlitColor);
 }
@@ -2701,6 +3009,7 @@ void drawVuUnlitH(int16_t x, int16_t y, int16_t w, int16_t h, float level, uint1
 FLASHMEM
 void drawVuGapsH(int16_t x, int16_t y, int16_t w, int16_t h)
 {
+    if(uiPad) return;
     const int16_t leds = w / VU_SEG_STEP;
     for(int16_t s = 0; s < leds; s++) tft.drawFastVLine(x + s * VU_SEG_STEP + 2, y, h, Black);
 }
@@ -2724,6 +3033,11 @@ FLASHMEM
 void drawVuUnlitV(int16_t x, int16_t y, int16_t w, int16_t h, float level, uint16_t unlitColor)
 {
     const int16_t leds = h / VU_SEG_STEP;
+    if(uiPad) // barra continua
+    {
+        tft.fillRect(x, y, w, h - constrain((int16_t)(level * h + 0.5f), 0, h), unlitColor);
+        return;
+    }
     const int16_t lit = vuLitLeds(level, leds);
     if(lit >= leds) return;
     const int16_t top = VU_SEG_TOP(y, h, leds - 1);
@@ -2733,6 +3047,7 @@ void drawVuUnlitV(int16_t x, int16_t y, int16_t w, int16_t h, float level, uint1
 FLASHMEM
 void drawVuGapsV(int16_t x, int16_t y, int16_t w, int16_t h)
 {
+    if(uiPad) return;
     const int16_t leds = h / VU_SEG_STEP;
     for(int16_t s = 0; s < leds; s++) tft.drawFastHLine(x, VU_SEG_TOP(y, h, s) - 1, w, Black);
 }
@@ -2760,7 +3075,7 @@ void printHorizontalVu(const char * text1, const char * text2, float v1, float v
 
     // cada nombre, centrado respecto a su pareja de barras
     tft.setFont(Arial_10_Bold);
-    tft.setTextColor(UiMacroAccent);
+    tft.setTextColor(uiPad ? LightGrey : UiMacroAccent);
     tft.setCursor(LABEL_COLUMN / 2, DISPLAY_OFFSET + 13, true);
     tft.print(text1);
     tft.setCursor(LABEL_COLUMN / 2, DISPLAY_OFFSET + 38, true);
@@ -2816,7 +3131,7 @@ void drawCompressorCurve(int16_t x, int16_t y, int16_t w, int16_t h, float input
     for(int16_t col = 0; col < w; col += 3) tft.drawPixel(x + col, y + (h - 1) - col * (h - 1) / (w - 1), DarkGrey);
 
     const int16_t thresholdY = y + (h - 1) - (int16_t)(constrain(thresholdLinear, 0.0f, 1.0f) * (h - 1));
-    tft.fillRect(x, thresholdY, w, min(2, y + h - thresholdY), Red);
+    tft.fillRect(x, thresholdY, w, min(2, y + h - thresholdY), uiPad ? LightGrey : Red);
 
     for(int16_t col = 0; col < w && col < 120; col++)
     {
@@ -2856,7 +3171,7 @@ void drawCompressorCurve(int16_t x, int16_t y, int16_t w, int16_t h, float input
     // cruz de lectura del nivel actual hasta los ejes
     for(int16_t i = dotY + 2; i < y + h - 1; i += 2) tft.drawPixel(dotX, i, LightGrey);
     for(int16_t i = x + 1; i < dotX - 1; i += 2) tft.drawPixel(i, dotY, LightGrey);
-    tft.fillCircle(dotX, dotY, 2, Green);
+    tft.fillCircle(dotX, dotY, 2, valueText());
 }
 
 FLASHMEM
@@ -2987,6 +3302,21 @@ void printMixer()
     const int16_t lastGapX = MAX_TRACKS * channelWith - 1;
     tft.fillRect(lastGapX, METER_Y, MASTER_X - lastGapX, METER_H, Black);
 
+    // Padbangers: marca de pico, que baja despacio: un cuarto de fila por repintado
+    if(uiPad)
+    {
+        static uint8_t peak[18];
+        for(uint8_t i = 0; i < 18; i++)
+        {
+            const uint8_t now = constrain((int16_t)(vuHolder[i] * METER_H * 4), 0, METER_H * 4);
+            peak[i] = now >= peak[i] ? now : peak[i] - 1;
+            if(peak[i] < 4) continue;
+            const bool master = i >= MAX_TRACKS;
+            tft.drawFastHLine(master ? MASTER_X + (i - MAX_TRACKS) * 8 : i * channelWith + 1, METER_Y + METER_H - peak[i] / 4,
+                              master ? 6 : channelWith - 2, peak[i] >= METER_H * 4 * 9 / 10 ? UiVuRed : White);
+        }
+    }
+
     // 4) encima de los LEDs
     for(int i = 0; i < MAX_TRACKS; i++)
     {
@@ -3012,7 +3342,15 @@ void printMixer()
         }
 
         // línea de volumen, solo en canales con device
-        if(hasDevice)
+        if(hasDevice && uiPad)
+        {
+            const int16_t capY = DISPLAY_OFFSET + 2 + constrain(map(trkScn[i][TRKSCN_MIX_VOL], 0, 127, 48, 0), 1, 45);
+            tft.fillRect(channelX + 1, capY - 1, channelWith - 2, 5, Black);
+            tft.fillRect(channelX + 1, capY, channelWith - 2, 3, muted ? DarkGrey : White);
+            if(bitRead(modMask, i))
+            tft.drawFastHLine(channelX + 1, DISPLAY_OFFSET + 2 + (map(modValue[i], 0, 127, 48, 0)), channelWith - 2, UiModMark);
+        }
+        else if(hasDevice)
         {
             tft.fillRect(channelX + 1, DISPLAY_OFFSET + 2 + (map(trkScn[i][TRKSCN_MIX_VOL], 0, 127, 48, 0)), channelWith - 2, 2, color);
             // fader cap mod:
@@ -3074,6 +3412,7 @@ void printMixer()
         
         if(masterSelect == false)
         { 
+            if(!uiPad) {
             // Centrar el nombre del parámetro respecto a la barra
             uint16_t textWidth = tft.strPixelLen(paramName[mixerParam]);
             int16_t textX = x + (w - textWidth) / 2;
@@ -3083,6 +3422,7 @@ void printMixer()
             
             tft.setCursor(textX, y + 2);
             tft.print(paramName[mixerParam]);
+            }
             color = Green; 
             // trkScn
             val = trkScn[selTrack][TRKSCN_MIX_FX2 - i];
@@ -3106,7 +3446,17 @@ void printMixer()
             const bool hasMod = chan[selTrack].mod.p[mixerParam].source != NO_MODSOURCE
                 && chan[selTrack].mod.p[mixerParam].amount != 0;
             const int16_t modVal = hasMod ? (stepVal ? seq.calcMod(selTrack, mixerParam, val) : liveValue(selTrack, mixerParam - DEV_1_PARAM)) : 0;
-            drawParamLine(i % 2 == 0 ? x + 3 : x + 2, y + 18, 70, val, maxVal[mixerParam], color, biPolar, hasMod, modVal);
+            if(uiPad)
+            {
+                char value[12];
+                const int16_t pan = val - maxVal[mixerParam] / 2;
+                if(!biPolar) sprintf(value, "%d", val);
+                else if(pan == 0) strcpy(value, "C");
+                else sprintf(value, "%c%d", pan < 0 ? 'L' : 'R', abs(pan));
+                const bool sel = selParam == mixerParam;
+                drawPadParam(i, y, paramName[mixerParam], value, sel, color == Cyan, sel && popUpTimer < devicePopUp);
+            }
+            drawParamLine(uiPad ? padBarX(i) : i % 2 == 0 ? x + 3 : x + 2, y + 18, uiPad ? PAD_BAR_W : 70, val, maxVal[mixerParam], color, biPolar, hasMod, modVal);
 
         }
         else
@@ -3119,6 +3469,16 @@ void printMixer()
                 case 1: val = prj.revReturn;    break;
                 case 2: val = prj.delToRev;     break;
                 case 3: val = prj.masterVol;    break;
+            }
+
+            if(uiPad)
+            {
+                char value[8];
+                sprintf(value, "%d", val);
+                const bool sel = selParam == mixerParam;
+                drawPadParam(i, y, mixerNames[i], value, sel, false, sel && popUpTimer < devicePopUp);
+                drawParamLine(padBarX(i), y + 18, PAD_BAR_W, val, 127, Green, 0, false, 0);
+                continue;
             }
 
             // Centrar el nombre del parámetro respecto a la barra
@@ -3261,15 +3621,15 @@ void printScale() {
     const int16_t scaleRowX = 3;
     const int16_t scaleRowY = DISPLAY_OFFSET + 20;
     const int16_t scaleValueX = 72; // cabe el nombre de escala más largo
-    const uint16_t scaleColor = uiSelect == 0 ? UiMenuSelected : UiMenuText;
+    const uint16_t scaleColor = uiSelect == 0 ? (uiPad ? Orange : UiMenuSelected) : UiMenuText;
     tft.setTextColor(scaleColor);
     tft.setCursor(scaleRowX, scaleRowY);
     tft.print("SCALE");
-    tft.setTextColor(Green);
+    tft.setTextColor(valueText());
     tft.setCursor(scaleValueX, scaleRowY);
     tft.print(scaleName[scale]);
 
-    const uint16_t saveColor = uiSelect == 1 ? UiMenuSelected : UiMenuText;
+    const uint16_t saveColor = uiSelect == 1 ? (uiPad ? Orange : UiMenuSelected) : UiMenuText;
     tft.setTextColor(saveColor);
     tft.setCursor(scaleRowX, scaleRowY + 14);
     tft.print("SAVE SCALES");
@@ -3372,7 +3732,7 @@ void printChordTrack()
         tft.fillRoundRect(x, y + 14, barW, 13, 3, darkBarTrack());
 
         // Texto del valor centrado dentro de la barra
-        tft.setTextColor(Green);
+        tft.setTextColor(valueText());
         tft.setCursor(x + barW / 2, y + 20, true);
 
         switch(i)
@@ -3433,6 +3793,7 @@ void makeItSpecial()
                     break;
                 }
             }
+            pickEnter(false);
             break;
         case DEVICE_FX_ADD:
             uiSelect = 0;
@@ -3444,6 +3805,7 @@ void makeItSpecial()
                     break;
                 }
             }
+            pickEnter(true);
             break;
         case ROUTING_MATRIX:
             routingEnter();
@@ -3588,7 +3950,7 @@ FLASHMEM void displayModList()
 
                         if(param >= DEV_1_PARAM && param <= DEV_8_PARAM && (deviceInfo[trk] & IS_DEVICE))
                             tft.print(devParamName(trk, param - DEV_1_PARAM));
-                        else if(param >= DEV_FX_1_PARAM && param <= DEV_FX_4_PARAM && ((fxInfo[trk] & IS_DEVICE) || (deviceInfo[trk] & HAS_LOOP_PAGE)))
+                        else if(param >= DEV_FX_1_PARAM && param <= DEV_FX_4_PARAM && ((fxInfo[trk] & IS_DEVICE) || loopPage(trk)))
                             tft.print(fxParamName(trk, param - DEV_FX_1_PARAM));
                         else 
                             tft.print(paramName[param]);
@@ -3624,8 +3986,9 @@ FLASHMEM
 void printFileListTitle(const char* title)
 {
     tft.setTextColor(White);
-    tft.setFont(Arial_11_Bold);
-    tft.setCursor(80, 30, true);
+    tft.setFont(uiPad ? Arial_9_Bold : Arial_11_Bold);
+    if(uiPad) { tft.setTextColor(LightGrey); tft.setCursor(6, 25); }
+    else tft.setCursor(80, 30, true);
     tft.print(title);
     tft.setFont(Arial_10);
 }
@@ -3674,8 +4037,8 @@ FLASHMEM
 int16_t drawFileListRow(int16_t i, int16_t first, bool selected, bool dim, const char* num, int16_t top = FILE_LIST_TOP)
 {
     const int16_t y = top + (i - first) * FILE_LIST_ROW_H;
-    if(selected) tft.fillRect(0, y - 2, 160, FILE_LIST_ROW_H, (DarkerGrey >> 1) & 0x7BEF);
-    else if(i & 1) tft.fillRect(0, y - 2, 160, FILE_LIST_ROW_H, (DarkerGrey >> 2) & 0x39E7);
+    if(selected) tft.fillRect(0, y - 2, 160, FILE_LIST_ROW_H, menuRowColor(true));
+    else if(i & 1) tft.fillRect(0, y - 2, 160, FILE_LIST_ROW_H, menuRowColor(false));
     tft.setFont(Arial_8_Bold);
     tft.setTextColor(selected ? UiMenuSelected : DarkGrey);
     tft.setCursor(FILE_LIST_NAME_X - 4 - tft.strPixelLen(num), y + 2);
@@ -3785,7 +4148,7 @@ void printSampleSelect()
         const int16_t y = drawFileListRow(i, first, i == uiSelect, false, num);
         printFileListName(audioTable[selSampleBank][i].fileName);
         // marcado para cargar: barra verde en el borde
-        if(forSlot && markedIndex(selSampleBank * 128 + i) >= 0) tft.fillRect(0, y - 2, 2, FILE_LIST_ROW_H, Green);
+        if(forSlot && markedIndex(selSampleBank * 128 + i) >= 0) tft.fillRect(0, y - 2, 2, FILE_LIST_ROW_H, playColor());
         if(inPool(i)) drawInUseMark(FILE_LIST_MARK_X, y + 2, i == uiSelect ? UiMenuSelected : UiHighlight);
     }
     drawScrollArrows(first > 0, first + SAMPLE_LIST_ROWS < count, 38, 114);
@@ -3841,7 +4204,7 @@ void printProjectList()
         const bool selected = i == uiSelect;
         const int16_t y = drawFileListRow(i, first, selected, !used, num, TOP);
         const bool loaded = selMenu != LOAD_TEMPLATE && lastProject == i + 1;
-        if(loaded) tft.setTextColor(Green); // también bajo el cursor
+        if(loaded) tft.setTextColor(playColor()); // también bajo el cursor
         if(!used && name[0] == '<') tft.print("empty");
         else
         {
@@ -3849,7 +4212,7 @@ void printProjectList()
             for(size_t len = strlen(name); len > 0 && tft.strPixelLen(name) > FILE_LIST_NAME_END - FILE_LIST_NAME_X; len--) name[len - 1] = '\0';
             tft.print(name);
         }
-        if(loaded) drawInUseMark(FILE_LIST_MARK_X, y + 2, Green);
+        if(loaded) drawInUseMark(FILE_LIST_MARK_X, y + 2, playColor());
     }
     drawScrollArrows(first > 0, first + ROWS < count, 20, 124);
 }
@@ -3874,8 +4237,8 @@ void printMoveTrack()
     {
         const int16_t y = FILE_LIST_TOP + (i - first) * FILE_LIST_ROW_H;
         const bool moving = i == selTrack;
-        if(moving) tft.fillRect(0, y - 2, 160, FILE_LIST_ROW_H, (DarkerGrey >> 1) & 0x7BEF);
-        else if(i & 1) tft.fillRect(0, y - 2, 160, FILE_LIST_ROW_H, (DarkerGrey >> 2) & 0x39E7);
+        if(moving) tft.fillRect(0, y - 2, 160, FILE_LIST_ROW_H, menuRowColor(true));
+        else if(i & 1) tft.fillRect(0, y - 2, 160, FILE_LIST_ROW_H, menuRowColor(false));
         char num[4];
         sprintf(num, "%02d", i + 1);
         tft.setFont(Arial_8_Bold);
@@ -3948,7 +4311,7 @@ void displayList()
         else 
         {
             color = White;
-            tft.setTextColor(Green); // (Yellow);
+            tft.setTextColor(valueText()); // (Yellow);
         }
 
         // Obtener ancho del número
@@ -3965,10 +4328,10 @@ void displayList()
             case CV_OUT_CALIBRATION:
                 if(i == uiSelect)
                 {
-                    if(seq.note[i] == 60) tft.setTextColor(Green);
+                    if(seq.note[i] == 60) tft.setTextColor(valueText());
                     tft.print("0V:");
                     tft.print(-calibZero[i]);   
-                    if(i == uiSelect && seq.note[i] == 120) tft.setTextColor(Green);
+                    if(i == uiSelect && seq.note[i] == 120) tft.setTextColor(valueText());
                     else tft.setTextColor(Orange);
                     tft.print("    +5V:");
                     tft.println(-calibPlusFive[i]);
@@ -5263,6 +5626,8 @@ FLASHMEM
 MenuListLayout menuListLayout(MenuItem* list)
 {
     static MenuItem* cachedList = nullptr;
+    static bool cachedPad = false;      // otra letra: otros anchos
+    if(cachedPad != uiPad) { cachedPad = uiPad; cachedList = nullptr; }
     static MenuListLayout cached = {MENU_LIST_LEFT, MENU_LIST_LEFT};
     if(list == cachedList) return cached;
 
@@ -5291,6 +5656,7 @@ MenuListLayout menuListLayout(MenuItem* list)
         cached.left = MENU_LIST_LEFT;
         cached.column = MENU_LIST_LEFT + widest + MENU_LIST_VALUE_GAP;
     }
+    if(uiPad) cached.left = 6;
     cachedList = list;
     return cached;
 }
@@ -5666,9 +6032,11 @@ void displayMenu(MenuSystem& menu_)
         MASTER_TRACK_CHECK   // como LFO y MOD: el master no tiene monitor
         clusterRow1Offset = 16; // aquí no hay excepción tipo S&H, bajamos MODE/MONITOR a su hueco
 
-        tft.setFont(Arial_11_Bold);
+        tft.setFont(uiPad ? Arial_9_Bold : Arial_11_Bold);
         tft.setCursor(80, 30, true);
+        if(uiPad) { tft.setTextColor(LightGrey); tft.setCursor(6, 25); }
         printMenuHeader(currentMenu->title);
+        tft.setTextColor(White);
         tft.setFont(Arial_10);
         // Monitor: el título se queda; barras y sus textos suben 2 px
         tft.setOrigin(0, 0);
@@ -5764,9 +6132,10 @@ void displayMenu(MenuSystem& menu_)
     }
     else
     {
-        tft.setFont(Arial_11_Bold);
+        tft.setFont(uiPad ? Arial_9_Bold : Arial_11_Bold);
         tft.setCursor(80, 30, true);
-        if(menuIsBlockList(currentMenu->id))
+        if(uiPad) { tft.setTextColor(LightGrey); tft.setCursor(6, 25); }   // el título, pequeño y a la izquierda, como el de una sección
+        else if(menuIsBlockList(currentMenu->id))
         {
             // icono y título centrados como un conjunto; el texto centrado en y=30 ocupa de 24 a 34
             const bool project = currentMenu->id == PROJECT_MENU;
@@ -5826,8 +6195,10 @@ void displayMenu(MenuSystem& menu_)
             const int16_t meterVisibleX = (blockIconX - 3 + UTILITIES_ICON_RIGHT - menuLineIconWidth(MENU_LINE_OPENS) - meterVisibleW) / 2;
             // filas: una de cada dos en DarkerGrey a un cuarto de luz y la del cursor a media luz;
             // las franjas van con el item, así que al hacer scroll se mueven con él
-            const uint16_t rowBandC = (DarkerGrey >> 2) & 0x39E7;
-            const uint16_t rowSelC = (DarkerGrey >> 1) & 0x7BEF;
+            const uint16_t rowBandC = menuRowColor(false);
+            const uint16_t rowSelC = menuRowColor(true);
+            // Padbangers: todos los valores e iconos a la derecha; si la lista sigue, dejan sitio a las flechas
+            const int16_t padRight = currentMenu->childCount > items + 1 ? 147 : 155;
             MenuItem* itemToPrint = currentMenu->childAt(firstItemToDisplay);
             for (int i = firstItemToDisplay; i < currentMenu->childCount && itemToPrint != nullptr; i++, itemToPrint = itemToPrint->nextSibling) {
 
@@ -5845,7 +6216,7 @@ void displayMenu(MenuSystem& menu_)
                     itemColor = Cyan;
                 }
                 tft.setTextColor(itemColor);
-                tft.setCursor(blockList ? MENU_BLOCK_LEFT : layout.left, tft.getCursorY());
+                tft.setCursor(blockList && !uiPad ? MENU_BLOCK_LEFT : layout.left, tft.getCursorY());
                 // en CONFIG sobra la palabra: el título completo sigue siendo la cabecera de cada submenú
                 size_t titleChars = strlen(itemToPrint->title);
                 if(configList && titleChars > 7 && strcmp(itemToPrint->title + titleChars - 7, " CONFIG") == 0)
@@ -5886,6 +6257,7 @@ void displayMenu(MenuSystem& menu_)
                     // el botón (círculo), 2 px más a la izquierda en PROJECT y TRACK CONFIG
                     const bool button = lineKind == MENU_LINE_RUN || lineKind == MENU_LINE_ASK;
                     if(button && (currentMenu->id == PROJECT_MENU || currentMenu->id == TRACK_CONFIG_MENU)) lineIconX -= 2;
+                    if(uiPad) lineIconX = padRight - menuLineIconWidth(lineKind);
                     if(lineIconX >= 0) lineIconX = max(lineIconX, (int16_t)(titleTextEnd + 3));
                 }
                 // el valor se prepara antes: con valor, el icono va siempre justo delante de él
@@ -5917,9 +6289,10 @@ void displayMenu(MenuSystem& menu_)
                 // Favorites: "E1" y la flecha del sentido de giro
                 if(MenuId >= FAV_FIRST && MenuId <= FAV_LAST) drawFavArrow((MenuId - FAV_FIRST) & 1, itemColor);
 
-                tft.setTextColor(offForMaster ? DarkGrey : Green);
+                const uint16_t valueColor = offForMaster ? (uiPad && i == selectedIndex ? LightGrey : DarkGrey) : valueText();
+                tft.setTextColor(valueColor);
                 // en UI Theme, la opcion con negrita se escribe en negrita
-                const bool boldValue = MenuId == UI_THEME && uiBold;
+                const bool boldValue = MenuId == UI_THEME ? uiBold : uiPad;
                 if(boldValue) tft.setFont(Arial_10_Bold);
                 // el valor nunca pisa el título, aunque esta línea no contara al calcular la columna
                 const int16_t titleEnd = tft.getCursorX();
@@ -5936,6 +6309,11 @@ void displayMenu(MenuSystem& menu_)
                 {
                     const int16_t overflow = valueX + tft.strPixelLen(buffer) - MENU_LIST_RIGHT;
                     if(overflow > 0) valueX = max((int16_t)(titleEnd + MENU_LIST_VALUE_GAP), (int16_t)(valueX - overflow));
+                }
+                if(uiPad)
+                {
+                    const int16_t w = MenuId == PLAY_MODE && !masterSelect ? 18 : tft.strPixelLen(buffer) - 1;
+                    valueX = max((int16_t)(titleEnd + MENU_LIST_VALUE_GAP), (int16_t)(padRight - w));
                 }
                 // con el icono en su sitio fijo (Name en TRACK CONFIG), el valor termina justo antes del icono
                 const bool valueBeforeIcon = actionOnGridColumn && buffer[0] != '\0' && strcmp(buffer, " ") != 0;
@@ -5964,7 +6342,7 @@ void displayMenu(MenuSystem& menu_)
                 // TEMPO CONFIG: el icono de grid a la derecha, donde terminan los valores
                 const bool gridAtRight = onGrid && currentMenu->id == TEMPO_CONFIG_MENU;
                 int16_t gridIconX = gridAfterTitle ? titleEnd + 3 : valueX - 3 - MENU_GRID_ICON_W;
-                if(gridAtRight) gridIconX = noValue ? itemStyle->rightEdge + 1 - MENU_GRID_ICON_W : valueX - 3 - MENU_GRID_ICON_W;
+                if(gridAtRight) gridIconX = noValue ? (uiPad ? padRight : itemStyle->rightEdge + 1) - MENU_GRID_ICON_W : valueX - 3 - MENU_GRID_ICON_W;
                 const int16_t actionX = lineIconX;
                 // icono delante del valor (y delante del de grid, si lo hay)
                 const int16_t iconBeforeValueX = !iconBeforeValue ? -1
@@ -5982,14 +6360,14 @@ void displayMenu(MenuSystem& menu_)
                 }
                 if(MenuId == PLAY_MODE && masterSelect == false)
                 {
-                    drawPlayModeIcon(pat[selPatt].trk[selTrack].playMode, valueX, tft.getCursorY(), checkPlocks(MenuId) ? Cyan : Green);
+                    drawPlayModeIcon(pat[selPatt].trk[selTrack].playMode, valueX, tft.getCursorY(), checkPlocks(MenuId) ? Cyan : valueColor);
                 }
                 else
                 {
                     tft.setCursor(valueX, tft.getCursorY());
                     tft.print(buffer);
-                    if(boldValue) tft.setFont(Arial_10);
                 }
+                if(boldValue) tft.setFont(Arial_10);
 
                 tft.println();
                 if (i == firstItemToDisplay + items) break;
@@ -6043,6 +6421,18 @@ void displayMenu(MenuSystem& menu_)
                         tft.setTextColor(Orange);
 
                     }
+                    if(uiPad && thinBars)
+                    {
+                        const uint16_t id = selCluster.menuId[clusterPage][i];
+                        const char* name = clusterItem->title;
+                        if(id == REVERB_PREDELAY && reverbType == REVERB_PLATE) name = "HIGH CUT";
+                        else if(id == REVERB_PREDELAY && reverbType == REVERB_FDN) name = "ROOM";
+                        buffer[0] = '\0';
+                        printMasterToBuffer(buffer, id);
+                        drawPadParam(i, y, name, buffer, selMenu == id, checkPlocks(id), selMenu == id && popUpTimer < devicePopUp);
+                        drawBarFromMenu(id, x, y + 14, true);
+                        break;
+                    }
                     // los campos superiores de MOD son más anchos: su texto se centra en ellos
                     const int16_t textX = (currentMenu->id == MOD_MENU && i < 2) ? (i == 0 ? MOD_FIELD_W / 2 : 160 - MOD_FIELD_W + MOD_FIELD_W / 2) : x + 37;
                     tft.setCursor(textX, y + (7 * slimVersion), true);
@@ -6059,7 +6449,7 @@ void displayMenu(MenuSystem& menu_)
                         if(i == 0 && editContOpt == true)
                         tft.setTextColor(White);
                         else
-                        tft.setTextColor(Green);
+                        tft.setTextColor(valueText());
 
                         printMasterToBuffer(buffer, selCluster.menuId[clusterPage][i]);
                         tft.print(buffer);
@@ -6109,7 +6499,7 @@ void displayMenu(MenuSystem& menu_)
                 tft.fillRect(0, DISPLAY_OFFSET + 42, MOD_FIELD_W, 3, darkBarTrack()); // esquinas superiores rectas, junto a TARGET
 
                 if(selMenu == MOD_PARAM && editContOpt == true)
-                tft.setTextColor(Green);
+                tft.setTextColor(uiPad ? Orange : Green);
                 else
                 tft.setTextColor(White);
 
@@ -6140,7 +6530,8 @@ void displayMenu(MenuSystem& menu_)
             printCirclePage(cp, scp);
         }
 
-        if(popUpTimer < devicePopUp && clusterPageToPrint < 5)
+        if(popUpTimer < devicePopUp && clusterPageToPrint < 5 && !(uiPad && thinBars)) // en Padbangers ya está en su ficha
+       
         {
             tft.setTextColor(Green, Black);
             tft.setFont(Arial_9);
@@ -6155,153 +6546,7 @@ void displayMenu(MenuSystem& menu_)
     tft.setOrigin(0, 2); // algunas páginas suben 2 px: se deja como en el resto
 }
 
-// iconos de la ficha de SELECT DEVICE: una fila por uint16_t, el bit más alto es el píxel de la izquierda
-PROGMEM static const uint16_t ICON_POLY[7]   = {0x000, 0x7F0, 0x000, 0x7F0, 0x000, 0x7F0, 0x000};          // 7 x 7: tres rayas
-PROGMEM static const uint16_t ICON_STEREO[7] = {0x1DC, 0x222, 0x451, 0x451, 0x451, 0x222, 0x1DC};          // 11 x 7: dos aros
-
-FLASHMEM
-static void drawSmallIcon(int16_t x, int16_t y, const uint16_t* rows, uint8_t w, uint16_t color)
-{
-    for(uint8_t j = 0; j < 7; j++)
-        for(uint8_t i = 0; i < w; i++)
-            if(rows[j] & (1 << (10 - i))) tft.drawPixel(x + i, y + j, color);
-}
-
-// SELECT DEVICE y SELECT FX: la ficha del device (o FX) seleccionado a la izquierda (categoría, si es polifónico o estéreo,
-// y su RAM y CPU estimados) y la lista a la derecha. Un corchete amarillo abarca la ficha y una marca apunta
-// al seleccionado, que va sobre la franja gris de los menús y en la fila del centro salvo al principio y al final.
-RELATED_TO(DEVICE_ADD)
-FLASHMEM
-void printSelectDevice(bool fx)
-{
-    // en flash: un array de punteros const sin PROGMEM se copia a RAM1. "" = sin segunda línea
-    PROGMEM static const char catLines[11][2][9] = {
-        {"CV", ""}, {"DRUM", "VOICES"}, {"SYNTH", "VOICES"}, {"PHYSICAL", "MODELING"},
-        {"SAMPLE", "PLAYERS"}, {"OSCILLA-", "TORS"}, {"MIDI", ""}, {"USER", ""},
-        {"COLOR", ""}, {"DYNAMICS", ""}, {"SPACE", ""}};
-    // lo único que cambia entre las dos: la lista, sus nombres, su ficha y el que tiene el track
-    auto itemId = [fx](int16_t i) -> uint8_t { return fx ? devFxList[i] : deviceList[i]; };
-    auto meta = [fx](uint8_t id) { return fx ? fxMeta(id) : deviceMeta(id); };
-    const uint8_t current = fx ? chan[selTrack].devFx : chan[selTrack].device;
-
-    tft.setTextColor(White);
-    tft.setFont(Arial_11_Bold);
-    if(fx) tft.setCursor((160 - tft.strPixelLen("SELECT FX")) / 2, 21);
-    else tft.setCursor(22, 21);
-    tft.print(fx ? "SELECT FX" : "SELECT DEVICE");
-
-    const int16_t count = fx ? MAX_DEV_FX : MAX_DEVICES; // filas de la lista (No Device / No FX incluido)
-    const int16_t rowH = 14;                // line_space de Arial_10
-    const int16_t top = 39;
-    const int16_t catGap = 4;               // espacio extra entre categorías: la raya va en medio
-    uiSelect = constrain(uiSelect, 0, count - 1);
-    // altura de la fila 'sel' si la lista empieza en 'first' (cada cambio de categoría suma catGap)
-    auto rowY = [&](int16_t first, int16_t sel) {
-        int16_t y = top;
-        for(int16_t i = first + 1; i <= sel; i++)
-            y += rowH + (meta(itemId(i)).cat != meta(itemId(i - 1)).cat ? catGap : 0);
-        return y;
-    };
-    int16_t off = constrain(uiSelect - 3, 0, count - 6);
-    while(off < uiSelect && rowY(off, uiSelect) > 112) off++; // el seleccionado siempre entero en pantalla
-    const int16_t selY = rowY(off, uiSelect);
-
-    const int16_t bx = 76;      // corchete
-    const int16_t lx = bx + 7;  // lista
-    tft.setFont(Arial_10);
-    int16_t y = top;
-    int16_t lastWhole = off;    // última fila que se ve entera, para la flecha de abajo
-    for(int16_t i = off; i < count && y < 128; i++) // la última fila puede quedar cortada por abajo, como antes
-    {
-        if(i > off)
-        {
-            y += rowH;
-            // raya entre categorías, centrada en el hueco (sin llegar a las flechas de scroll)
-            if(meta(itemId(i)).cat != meta(itemId(i - 1)).cat)
-            {
-                y += catGap;
-                tft.drawFastHLine(lx, y - 4, 66, DarkerGrey);
-            }
-        }
-        if(y + 11 <= 126) lastWhole = i;
-
-        // el seleccionado, sobre la franja de la fila del cursor de los menús
-        if(i == uiSelect) tft.fillRect(bx + 4, y - 2, 160 - (bx + 4), 14, (DarkerGrey >> 1) & 0x7BEF);
-        if(i == uiSelect)                               tft.setTextColor(Orange);
-        else if(current == itemId(i))                   tft.setTextColor(Green);
-        else                                            tft.setTextColor(White);
-        tft.setCursor(lx, y);
-        tft.print(fx ? devFxNameLowercase[itemId(i)] : deviceNameLowercase[deviceRow(itemId(i))]);
-    }
-    drawScrollArrows(off > 0, lastWhole < count - 1);
-
-    // corchete abierto hacia la ficha, con 1 px libre abajo, y la marca que apunta a la fila seleccionada
-    tft.drawFastVLine(bx, 38, 87, UiHighlight);
-    tft.drawFastHLine(bx - 3, 38, 3, UiHighlight);
-    tft.drawFastHLine(bx - 3, 124, 3, UiHighlight);
-    tft.drawFastHLine(bx + 1, selY + 4, 2, UiHighlight);
-
-    // ficha
-    const int16_t px = 5;
-    const DeviceMeta m = meta(itemId(uiSelect));
-    if(m.cat == CAT_NONE) return; // No Device / No FX: la ficha queda vacía
-
-    // la categoría, arriba del todo: 2 px por debajo del borde del corchete
-    tft.setFont(Arial_9_Bold);
-    tft.setTextColor(UiHighlight);
-    for(uint8_t j = 0; j < 2 && catLines[m.cat][j][0]; j++)
-    {
-        tft.setCursor(px, 41 + j * 13);
-        tft.print(catLines[m.cat][j]);
-    }
-
-    // POLY y STEREO: fichas con marco apiladas desde abajo, con su icono a la derecha
-    tft.setFont(Arial_8);
-    const bool poly = m.caps & IS_CHORDS;
-    const bool st = m.caps & IS_STEREO;
-    // MONO TO STEREO (FX que abre un device mono) en dos líneas: 10 px más alta, crece hacia arriba
-    const bool widen = st && (m.caps & MONO_TO_STEREO);
-    int16_t cy = 91 - 13 * ((poly && st) ? 1 : 0) - (widen ? 10 : 0);
-    for(uint8_t c = 0; c < 2; c++)
-    {
-        if(c == 0 ? !poly : !st) continue;
-        const bool two = c == 1 && widen;
-        const char* chip = c == 0 ? "POLY" : (two ? "MONO TO" : "STEREO");
-        const int16_t w = max(tft.strPixelLen(chip), two ? tft.strPixelLen("STEREO") : (int16_t)0) + 6;
-        const int16_t h = two ? 22 : 12;
-        tft.drawFastHLine(px + 1, cy, w - 2, LightGrey);
-        tft.drawFastHLine(px + 1, cy + h - 1, w - 2, LightGrey);
-        tft.drawFastVLine(px, cy + 1, h - 2, LightGrey);
-        tft.drawFastVLine(px + w - 1, cy + 1, h - 2, LightGrey);
-        tft.setTextColor(White);
-        tft.setCursor(px + 3, cy + 2);
-        tft.print(chip);
-        if(two)
-        {
-            tft.setCursor(px + 3, cy + 12);
-            tft.print("STEREO");
-        }
-        // el icono, centrado en la altura de la ficha
-        if(c == 0) drawSmallIcon(px + w + 4, cy + 2, ICON_POLY, 7, LightGrey);
-        else drawSmallIcon(px + w + 4, cy + (h - 7) / 2, ICON_STEREO, 11, LightGrey);
-        cy += h + 1;
-    }
-
-    // RAM y CPU: la etiqueta encima de una barra de 3 segmentos; nivel 0-3 = segmentos claros desde la izquierda
-    // (medido, ver deviceMeta). Sin dato (META VOICE / META FX), ni etiqueta ni barra
-    const char* const labels[2] = {"RAM", "CPU"};
-    const uint8_t levels[2] = {m.ram, m.cpu};
-    for(uint8_t r = 0; r < 2; r++)
-    {
-        if(levels[r] == META_NO_DATA) continue;
-        const int16_t x = px + r * 36;
-        tft.setTextColor(LightGrey);
-        tft.setCursor(x, 105);
-        tft.print(labels[r]);
-        for(uint8_t i = 0; i < 3; i++)
-            tft.fillRect(x + i * 7, 116, 6, 4, i < levels[r] ? UiLight : DarkerGrey);
-    }
-}
+void printSelectDevice(bool fx); // devicePicker.h
 
 // Forma de un tramo: mezcla la salida exponencial y la lineal, como hace LIN / EXP en el device.
 // u va de 0 a 1; expAmount, de 0 (recta) a 1 (exponencial)
@@ -6354,6 +6599,7 @@ void drawEnvelopeNode(int16_t x, int16_t y, uint16_t color)
 FLASHMEM
 void printEnvelope(uint8_t attack, uint8_t decay, uint8_t sustain, uint8_t release, uint8_t envDelay, uint8_t expoLinear, uint8_t loop)
 {
+    const uint16_t line = uiPad ? UiScope : Cyan, pick = uiPad ? White : Orange; // la curva, y el tramo que se edita
     const int16_t TOP = 21;
     const int16_t BASE = 64;
     const int16_t LEFT = 3;
@@ -6416,23 +6662,23 @@ void printEnvelope(uint8_t attack, uint8_t decay, uint8_t sustain, uint8_t relea
     drawEnvelopeGuide(decayX, sustainY, BASE);
     drawEnvelopeGuide(sustainX, sustainY, BASE);
 
-    if(hasDelay) tft.drawFastHLine(LEFT, BASE, delayX - LEFT + 1, editDelay ? Orange : Cyan);
-    drawEnvelopeSegment(delayX, attackX, editAttack ? Orange : Cyan);
-    drawEnvelopeSegment(attackX, decayX, editDecay ? Orange : Cyan);
-    if(loop == EnvCore::OFF) tft.drawFastHLine(decayX, sustainY, SUSTAIN_W + 1, editSustain ? Orange : Cyan);
+    if(hasDelay) tft.drawFastHLine(LEFT, BASE, delayX - LEFT + 1, editDelay ? pick : line);
+    drawEnvelopeSegment(delayX, attackX, editAttack ? pick : line);
+    drawEnvelopeSegment(attackX, decayX, editDecay ? pick : line);
+    if(loop == EnvCore::OFF) tft.drawFastHLine(decayX, sustainY, SUSTAIN_W + 1, editSustain ? pick : line);
     else
     {
-        for(int16_t x = decayX; x <= sustainX; x += 3) tft.drawPixel(x, sustainY, editSustain ? Orange : DarkGrey);
-        drawEnvelopeSegment(decayX, sustainX, Green);
+        for(int16_t x = decayX; x <= sustainX; x += 3) tft.drawPixel(x, sustainY, editSustain ? pick : DarkGrey);
+        drawEnvelopeSegment(decayX, sustainX, playColor());
     }
-    if(!freeRun) drawEnvelopeSegment(sustainX, RIGHT, editRelease ? Orange : Cyan);
+    if(!freeRun) drawEnvelopeSegment(sustainX, RIGHT, editRelease ? pick : line);
 
-    drawEnvelopeNode(LEFT, BASE, (editDelay || (editAttack && !hasDelay)) ? Orange : Cyan);
-    if(hasDelay) drawEnvelopeNode(delayX, BASE, (editDelay || editAttack) ? Orange : Cyan);
-    drawEnvelopeNode(attackX, TOP, (editAttack || editDecay) ? Orange : Cyan);
-    drawEnvelopeNode(decayX, sustainY, (editDecay || editSustain) ? Orange : Cyan);
-    drawEnvelopeNode(sustainX, sustainY, (editSustain || (editRelease && !freeRun)) ? Orange : Cyan);
-    if(!freeRun) drawEnvelopeNode(RIGHT, BASE, editRelease ? Orange : Cyan);
+    drawEnvelopeNode(LEFT, BASE, (editDelay || (editAttack && !hasDelay)) ? pick : line);
+    if(hasDelay) drawEnvelopeNode(delayX, BASE, (editDelay || editAttack) ? pick : line);
+    drawEnvelopeNode(attackX, TOP, (editAttack || editDecay) ? pick : line);
+    drawEnvelopeNode(decayX, sustainY, (editDecay || editSustain) ? pick : line);
+    drawEnvelopeNode(sustainX, sustainY, (editSustain || (editRelease && !freeRun)) ? pick : line);
+    if(!freeRun) drawEnvelopeNode(RIGHT, BASE, editRelease ? pick : line);
 
     // el punto: por dónde va la envolvente que suena
     if(!curveDot) return;
@@ -6467,7 +6713,7 @@ FLASHMEM
 void printSlicer()
 {
     // marco del osciloscopio y línea central
-    tft.drawRect(0, DISPLAY_OFFSET + 1, 160, 50, DarkGrey);
+    tft.drawRect(0, DISPLAY_OFFSET + 1, 160, 50, uiPad ? UiScopeBorder : DarkGrey);
     const uint8_t lines = chan[selTrack].scn[selScene].deviceParams[loopPlayer::param_::setMaxSlices] + 1;
     for(int i = 1; i < lines; i++)
     {
@@ -6497,7 +6743,7 @@ void printSlicer()
 
     // playback head
     int x3 = sampler->getPosition() + 1;
-    tft.drawLine(x3, DISPLAY_OFFSET + 2, x3, DISPLAY_OFFSET + 49, Green);
+    tft.drawLine(x3, DISPLAY_OFFSET + 2, x3, DISPLAY_OFFSET + 49, playColor());
 
 }
 
@@ -6505,13 +6751,13 @@ void printSlicer()
 FLASHMEM
 void printLoop()
 {
-    tft.drawRect(0, DISPLAY_OFFSET + 1, 160, 50, DarkGrey);
+    tft.drawRect(0, DISPLAY_OFFSET + 1, 160, 50, uiPad ? UiScopeBorder : DarkGrey);
     WarpLoop* loop = static_cast<WarpLoop*>(waves[selTrack]);
     const uint8_t poolSlot = loop->myPool.audibleSlot(liveValue(selTrack, WarpLoop::param_::setSample));
     if(trkScn[selTrack][WarpLoop::param_::warp] == LoopCore::BEATS)
     {
-        for(uint8_t i = 0; i < loop->hitCount(poolSlot); i++)
-            tft.drawFastVLine(1 + loop->hitPlace(poolSlot, i) * PREVIEW_W, DISPLAY_OFFSET + 2, 48, DarkGrey);
+        for(uint8_t i = 0; i < loop->clock.hitCount(poolSlot); i++)
+            tft.drawFastVLine(1 + loop->clock.hitPlace(poolSlot, i) * PREVIEW_W, DISPLAY_OFFSET + 2, 48, DarkGrey);
     }
     const int8_t* p = loop->myPool.getPreview(poolSlot);
     if(p)
@@ -6527,14 +6773,58 @@ void printLoop()
     const uint8_t start = trkScn[selTrack][WarpLoop::param_::setStart];
     if(start > 0) tft.drawFastVLine(1 + (start * PREVIEW_W) / WarpLoop::STARTS, DISPLAY_OFFSET + 2, 48, LightGrey);
     if(loop->wave.isPlaying())
-        tft.drawFastVLine(1 + loop->place() * PREVIEW_W, DISPLAY_OFFSET + 2, 48, Green);
+        tft.drawFastVLine(1 + loop->clock.place() * PREVIEW_W, DISPLAY_OFFSET + 2, 48, playColor());
+}
+
+// GENSEQ. STEP: los 16 pasos del patrón, la altura es la nota. TURING: el registro, 16 bits en una fila. En el centro, grandes
+// y en color, los que dan vueltas, el más nuevo a la derecha; a los lados, los demás
+FLASHMEM
+void printGenSeq()
+{
+    tft.drawRect(0, DISPLAY_OFFSET + 1, 160, 50, uiPad ? UiScopeBorder : DarkGrey);
+    GenCore& core = static_cast<GenSeq*>(waves[selTrack])->core;
+    const bool places = genTuring(selTrack);        // in TURING the values of STEP wait in fxParams
+    const uint8_t* kept = chan[selTrack].scn[selScene].fxParams;
+    const uint8_t pattern = places ? kept[GenSeq::range] : liveValue(selTrack, GenSeq::pattern);
+    const uint8_t density = places ? kept[GenSeq::octave] : liveValue(selTrack, GenSeq::density);
+    core.prepare(pattern);
+    const bool turing = liveValue(selTrack, GenSeq::mode) == GenCore::TURING;
+    const uint8_t length = min(liveValue(selTrack, GenSeq::length) + 1, turing ? GenCore::TURING_STEPS : GenCore::STEPS);
+    const int8_t now = seq.playIng ? core.step() : -1;
+    if(turing)
+    {
+        const uint16_t bits = seq.playIng ? core.contents() : GenCore::seedOf(pattern);
+        // un anillo de 16 que corre hacia la izquierda: lo que sale por un lado entra por el otro
+        const uint8_t left = (17 - length) / 2;
+        int16_t x = (160 - (length * 13 + (16 - length) * 6 - 1)) / 2;
+        const int16_t y = DISPLAY_OFFSET + (uiPad ? 26 : 33);       // sin Padbangers, el valor va encima
+        for(uint8_t i = 0; i < 16; i++)
+        {
+            const bool loop = i >= left && i < left + length;
+            const uint8_t w = loop ? 12 : 5, h = loop ? 30 : 14;
+            const uint16_t color = loop ? Orange : DarkGrey;
+            if(bitRead(bits, (left + length - 1 - i) & 15)) tft.fillRect(x, y - h / 2, w, h, color);
+            else tft.drawRect(x, y - h / 2, w, h, color);
+            x += w + 1;
+        }
+        return;
+    }
+    for(uint8_t i = 0; i < 16; i++)
+    {
+        const int16_t x = 4 + i * 9 + (i / 4) * 4;
+        const uint8_t h = 3 + core.degree(i) * 2;
+        const int16_t y = DISPLAY_OFFSET + 48 - h;
+        if(i >= length) { tft.drawFastHLine(x, DISPLAY_OFFSET + 47, 7, DarkGrey); continue; }
+        if(!core.plays(i, density)) tft.drawRect(x, y, 7, h, i == now ? playColor() : DarkGrey);
+        else tft.fillRect(x, y, 7, h, i == now ? Green : core.accented(i) ? Orange : LightGrey);
+    }
 }
 
 FLASHMEM
 void printSample()
 {
     // marco del osciloscopio y línea central
-    tft.drawRect(0, DISPLAY_OFFSET + 1, 160, 50, DarkGrey);
+    tft.drawRect(0, DISPLAY_OFFSET + 1, 160, 50, uiPad ? UiScopeBorder : DarkGrey);
 
     
     // loop pos:
@@ -6580,7 +6870,7 @@ void printSample()
         // playback head info 
         int x3 = sampler->getPosition() + 1;
         if(x3 < 159)
-        tft.drawLine(x3, DISPLAY_OFFSET + 1, x3, DISPLAY_OFFSET + 49, Green);
+        tft.drawLine(x3, DISPLAY_OFFSET + 1, x3, DISPLAY_OFFSET + 49, playColor());
     }
     
 
@@ -6597,7 +6887,7 @@ FLASHMEM static inline uint16_t greenFade(uint8_t a)
 FLASHMEM void printGranular()
 {
     // marco del osciloscopio y línea central
-    tft.drawRect(0, DISPLAY_OFFSET + 1, 160, 50, DarkGrey);
+    tft.drawRect(0, DISPLAY_OFFSET + 1, 160, 50, uiPad ? UiScopeBorder : DarkGrey);
 
     samplePlayerGranular* sampler = static_cast<samplePlayerGranular*>(waves[selTrack]);
     const uint8_t poolSlot = sampler->myPool.audibleSlot(liveValue(selTrack, chan[selTrack].device == POLY_GRAINS ? PolyGrains::param_::setSample : 0)); // 16..31 = SYNC
@@ -6697,6 +6987,15 @@ void printCompressor() // interfaz del compresor para master track en DEVICE_MEN
             tft.setTextColor(White);
 
         // Nombre del parámetro
+        if(uiPad)
+        {
+            const bool sel = selParam == DEV_1_PARAM + i + page * 4;
+            buffer[0] = '\0';
+            printMasterToBuffer(buffer, compMenuIds[page][i]);
+            drawPadParam(i, y, compParamNames[page][i], buffer, sel, false, sel && popUpTimer < devicePopUp);
+            if(compMenuIds[page][i] != COMP_SC) drawBarFromMenu(compMenuIds[page][i], x, y + 14, true);
+            continue;
+        }
         tft.setCursor(x + 37, y + 7, true);
         tft.print(compParamNames[page][i]);
 
@@ -6713,7 +7012,7 @@ void printCompressor() // interfaz del compresor para master track en DEVICE_MEN
 
     // Mostrar valor del parámetro seleccionado (solo si es de esta página)
     const int sel = selParam - DEV_1_PARAM - page * 4;
-    if(popUpTimer < devicePopUp && sel >= 0 && sel < 4 && compParamNames[page][sel] != nullptr)
+    if(popUpTimer < devicePopUp && !uiPad && sel >= 0 && sel < 4 && compParamNames[page][sel] != nullptr)
     {
         tft.setTextColor(Green, Black);
         tft.setFont(Arial_9);
@@ -7181,7 +7480,7 @@ void printDevice() // patalla dividida en 4
     uint8_t deviceId = chan[selTrack].device;
     
     uint8_t devParam; // esto será útil para después...
-    if(!(fxInfo[selTrack] & IS_DEVICE) && !(deviceInfo[selTrack] & HAS_LOOP_PAGE)) 
+    if(!(fxInfo[selTrack] & IS_DEVICE) && !loopPage(selTrack))
     {
         selPage = constrain(selPage, 0, 1);
         pages = 1;
@@ -7212,6 +7511,10 @@ void printDevice() // patalla dividida en 4
         else if (chan[selTrack].device  == SLICER)
         {
             printSlicer();
+        }
+        else if (chan[selTrack].device  == GENSEQ)
+        {
+            printGenSeq();
         }
         else if (chan[selTrack].device  == LOOP_PLAYER)
         {
@@ -7280,12 +7583,14 @@ void printDevice() // patalla dividida en 4
             if(deviceId == CV_RECORDER && devParam == CvRecorder::param_::rec) val = cvRecState(selTrack) != 0;
             maxVal_ = devMaxVar(selTrack, devParam);
             param = devParam + DEV_1_PARAM;
+            if(deviceId == GENSEQ) val = min(val, maxVal_);     // LENGTH: 16 in STEP, 8 in TURING
             if((maxVal_ == 126 && !(deviceId == SAMPLE_PLAYER && devParam == 3)) 
                 || (maxVal_ == 10 && !(deviceId == HARMONIC_OSCILLATOR && devParam == 7))
                 || (deviceId == HARMONIC_OSCILLATOR && devParam == 2) // harmonic osc
                 || (deviceId == RAW_COMPLEX && devParam == 2)
                 || (deviceId == ENVELOPE && devParam == 4)
                 || (deviceId == LOOP_PLAYER && devParam == WarpLoop::param_::setPitch)
+                || (deviceId == GENSEQ && devParam == GenSeq::turingOctave && genTuring(selTrack))
             )  mode = 1;
             else if((deviceId == SAMPLE_PLAYER && devParam == 2) 
                 || (deviceId == SAMPLE_PLAYER_MELODIC && devParam == 1)
@@ -7312,7 +7617,7 @@ void printDevice() // patalla dividida en 4
             val = trkScn[selTrack][devParam + TRKSCN_DEV_FX_1];
             maxVal_ = fxMaxVar(selTrack, devParam);
             param = devParam + DEV_FX_1_PARAM;
-            if(maxVal_ == 126) mode = 1;
+            if(maxVal_ == 126 || (deviceInfo[selTrack] & IS_CV && chan[selTrack].device == GENSEQ && devParam == GenSeq::octave)) mode = 1;
         }
 
         if(selParam - (DEV_1_PARAM * !isFx) - (DEV_FX_1_PARAM * isFx) != devParam)
@@ -7324,7 +7629,8 @@ void printDevice() // patalla dividida en 4
         {
             // FM: el valor va sobre su osciloscopio, que ocupa media pantalla
             const bool fm = !isFx && chan[selTrack].device == FM_SYNTH;
-            if(popUpTimer < devicePopUp && !(isFx && (deviceInfo[selTrack] & HAS_LOOP_PAGE))) // LOOP: siempre a la vista, más abajo
+            if(popUpTimer < devicePopUp && !uiPad && !(isFx && chan[selTrack].device == ENVELOPE)) // en Padbangers el valor va en su ficha
+            // LOOP: siempre a la vista, más abajo
             {
                 tft.setCursor(fm ? 38 : 80, DISPLAY_OFFSET + 10, true);
                 tft.setTextColor(Orange, Black);
@@ -7395,6 +7701,17 @@ void printDevice() // patalla dividida en 4
         }
         else hasMod = false;
 
+        if(uiPad)
+        {
+            if(isFx) printDevFxParamToBuffer(buffer, selTrack, devParam);
+            else printDeviceParamToBuffer(buffer, selTrack, devParam);
+            const bool sel = selParam == param;
+            drawPadParam(i, y, isFx ? fxParamName(selTrack, devParam) : devParamName(selTrack, devParam), buffer, sel,
+                         color == Cyan, sel && popUpTimer < devicePopUp);
+            drawParamLine(padBarX(i), y + 18, PAD_BAR_W, val, maxVal_, color, mode, hasMod, modVal);
+            continue;
+        }
+
         drawParamLine(i % 2 == 0 ? x + 3 : x + 2, y + 18, 70, val, maxVal_, color, mode, hasMod, modVal); // márgenes iguales a los dos lados
         
         tft.setCursor(x + 37, y + 7, true);
@@ -7405,7 +7722,7 @@ void printDevice() // patalla dividida en 4
         tft.print(fxParamName(selTrack, devParam));
 
         // LOOP de ENVELOPE: su modo, a la derecha de la barra
-        if(isFx && (deviceInfo[selTrack] & HAS_LOOP_PAGE))
+        if(isFx && chan[selTrack].device == ENVELOPE)
         {
             printDevFxParamToBuffer(buffer, selTrack, devParam);
             tft.setTextColor(stepVal ? Cyan : White);
@@ -7551,6 +7868,12 @@ void drawDialogFrame(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color)
 {
     dialogShown = DLG_OTHER; // printMicroNudgeMsg y printMsg lo afinan tras dibujar su marco
     tft.fillRoundRect(x - 1, y - 1, w + 2, h + 2, 4, Black);
+    if(uiPad)   // panel lleno con una banda del color del aviso
+    {
+        tft.fillRect(x, y, w, h, PAD_STEP);
+        tft.fillRect(x, y, w, 3, color);
+        return;
+    }
     tft.drawRoundRect(x, y, w, h, 3, color);
 }
 
@@ -7576,7 +7899,7 @@ FLASHMEM
 void drawPagesIcon(int16_t x, int16_t y, uint16_t color)
 {
     tft.drawRect(x, y, 14, 18, color);
-    tft.fillRect(x + 6, y + 4, 14, 18, Black);
+    tft.fillRect(x + 6, y + 4, 14, 18, uiPad ? PAD_STEP : Black);
     tft.drawRect(x + 6, y + 4, 14, 18, color);
     tft.drawFastHLine(x + 9, y + 9, 8, color);
     tft.drawFastHLine(x + 9, y + 13, 8, color);
@@ -7605,7 +7928,7 @@ FLASHMEM
 void drawDuplicateIcon(int16_t x, int16_t y, uint16_t color)
 {
     tft.drawRect(x, y, 14, 14, color);
-    tft.fillRect(x + 6, y + 6, 15, 15, Black);
+    tft.fillRect(x + 6, y + 6, 15, 15, uiPad ? PAD_STEP : Black);
     tft.drawRect(x + 6, y + 6, 15, 15, color);
     tft.drawFastHLine(x + 10, y + 13, 7, color);
     tft.drawFastVLine(x + 13, y + 10, 7, color);
@@ -7637,7 +7960,7 @@ void drawComputerIcon(int16_t x, int16_t y)
 FLASHMEM
 uint16_t dialogSoftColor()
 {
-    return Orange;
+    return uiPad ? White : Orange; // en Padbangers el rojo queda para los peligrosos
 }
 
 const int16_t DIALOG_TOP = DISPLAY_OFFSET + 3; // margen con la cabecera
@@ -7659,6 +7982,13 @@ const int16_t DIALOG_BUTTON_RIGHT_X = 160 - 6 - DIALOG_BUTTON_W;
 FLASHMEM
 void drawDialogButton(int16_t x, const char* label, uint16_t color)
 {
+    if(uiPad)
+    {
+        // dos botones llenos: el de la derecha, rojo
+        tft.fillRect(x, DIALOG_BUTTON_Y + 1, DIALOG_BUTTON_W, DIALOG_BUTTON_H - 3, x == DIALOG_BUTTON_LEFT_X ? UiTrack : PAD_FILL);
+        color = White;
+        tft.setFont(Arial_10_Bold);
+    }
     tft.setTextColor(color);
     tft.setCursor(x + DIALOG_BUTTON_W / 2, DIALOG_BUTTON_Y + DIALOG_BUTTON_H / 2, true);
     tft.print(label);
@@ -7669,7 +7999,7 @@ FLASHMEM
 void flashDialogButton(bool yes)
 {
     tft.waitUpdateAsyncComplete();
-    tft.drawRoundRect(yes ? DIALOG_BUTTON_RIGHT_X : DIALOG_BUTTON_LEFT_X, DIALOG_BUTTON_Y, DIALOG_BUTTON_W, DIALOG_BUTTON_H, 3, Green);
+    tft.drawRoundRect(yes ? DIALOG_BUTTON_RIGHT_X : DIALOG_BUTTON_LEFT_X, DIALOG_BUTTON_Y, DIALOG_BUTTON_W, DIALOG_BUTTON_H, 3, playColor());
     tft.updateScreenAsync();
 }
 
@@ -7728,8 +8058,8 @@ void drawDialogNotice(const char* text)
     if(numLines == 0) return;
 
     const DialogIcon icon = dialogIconFor(text);
-    uint16_t color = Green;
-    if(icon == DIALOG_ICON_COPY || icon == DIALOG_ICON_DUPLICATE) color = Cyan;
+    uint16_t color = playColor();
+    if(icon == DIALOG_ICON_COPY || icon == DIALOG_ICON_DUPLICATE) color = uiPad ? White : Cyan;
     else if(icon == DIALOG_ICON_NONE || icon == DIALOG_ICON_CLEAR || icon == DIALOG_ICON_NO_EFFECT) color = Orange;
     else if(icon == DIALOG_ICON_ERROR) color = Red;
 
@@ -7792,7 +8122,7 @@ void drawDialogQuestion(const char* text, DialogLevel level)
 
     const bool confirm = (level == DIALOG_CRITICAL || level == DIALOG_CALM);
     const bool critical = (level == DIALOG_CRITICAL);
-    const uint16_t color = critical ? Red : (level == DIALOG_LINK ? Cyan : dialogSoftColor());
+    const uint16_t color = critical ? Red : (level == DIALOG_LINK ? (uiPad ? White : Cyan) : dialogSoftColor());
     const int16_t separatorY = DIALOG_BUTTON_Y - 3;
 
     // marco superpuesto: tan alto como pide el mensaje, con las respuestas abajo sobre sus encoders.
@@ -7841,6 +8171,7 @@ void drawDialogQuestion(const char* text, DialogLevel level)
         tft.setCursor(80, firstLineY + (numLines - 1) * lineSpacing + detailGap, true);
         tft.print(detailLine[0]);
     }
+    if(uiPad) return;    // los botones ya se ven
     tft.drawFastHLine(DIALOG_FRAME_X + 5, separatorY, DIALOG_FRAME_W - 10, DarkerGrey);
     tft.drawFastVLine(80, separatorY, DIALOG_FRAME_BOTTOM - 1 - separatorY, DarkerGrey);
 }
@@ -7858,7 +8189,7 @@ void drawDialogProgressText(const char* text)
     char lines[DIALOG_MAX_LINES][DIALOG_LINE_CHARS];
     int16_t lineSpacing = 15;
     const uint8_t numLines = fitDialogText(text, lines, 140, 2, &lineSpacing);
-    drawDialogFrame(DIALOG_FRAME_X, DIALOG_TOP, DIALOG_FRAME_W, DIALOG_FRAME_BOTTOM - DIALOG_TOP, Cyan);
+    drawDialogFrame(DIALOG_FRAME_X, DIALOG_TOP, DIALOG_FRAME_W, DIALOG_FRAME_BOTTOM - DIALOG_TOP, uiPad ? Orange : Cyan);
     drawPagesIcon(70, DIALOG_TOP + 6, White);
     tft.setTextColor(White);
     const int16_t firstLineY = DIALOG_PROGRESS_BOX_Y + 19 - (numLines - 1) * lineSpacing / 2;
@@ -7953,7 +8284,7 @@ FLASHMEM
 void drawDialogProgressRows(uint8_t itemPercent, uint8_t totalPercent)
 {
     drawDialogProgressRow("ITEM", DIALOG_PROGRESS_ITEM_Y, itemPercent, LightGrey);
-    drawDialogProgressRow("TOTAL", DIALOG_PROGRESS_TOTAL_Y, totalPercent, Cyan);
+    drawDialogProgressRow("TOTAL", DIALOG_PROGRESS_TOTAL_Y, totalPercent, uiPad ? Orange : Cyan);
     progressItemShown = itemPercent;
     progressTotalShown = totalPercent;
     progressFrameTimer = 0;
@@ -8249,7 +8580,7 @@ void printProjectName(char* charArray = prj.name, const char* title = "PROJECT N
     tft.setTextColor(Red);
     tft.setCursor(NAME_BUTTON_LEFT_X + NAME_BUTTON_W / 2, NAME_BUTTON_Y + NAME_BUTTON_H / 2, true);
     tft.print("CLEAR");
-    tft.setTextColor(Green);
+    tft.setTextColor(playColor());
     tft.setCursor(NAME_BUTTON_RIGHT_X + NAME_BUTTON_W / 2, NAME_BUTTON_Y + NAME_BUTTON_H / 2, true);
     tft.print("SAVE");
 }
@@ -8295,20 +8626,32 @@ FLASHMEM void displayTriplets()
                 color2 = Green;
                 color3 = UiInactive;
                 // solo euclidiano: contorno en lugar de relleno
-                if(show == 1) tft.fillRoundRect(x, y, w2, h2, 1, UiTrack);
+                if(uiPad) color2 = White;
+                if(show == 1) tft.fillRoundRect(x, y, w2, h2, 1, uiPad ? PAD_STEP : UiTrack);
                 else tft.drawRoundRect(x, y, w2, h2, 1, UiTrack);
             }
             else
             {
+                if(uiPad) tft.fillRect(x, y, w2, h2, UiCell);
                 color = UiInactive;
                 color2 = UiInactive;
                 color3 = UiTrack;
             }
 
-            if(seq.pos[selTrack] == stepIdx)
+            const bool playing = seq.pos[selTrack] == stepIdx;
+            if(playing && !uiPad)
                 color = Green;
             else if(selStep == stepIdx || bitRead(selectedSteps, stepIdx)  || apply2All == true)
                 color = Orange;
+
+            if(uiPad && color == Orange)
+            {
+                tft.fillRect(x, y, w2, h2, PAD_FILL);
+                color = White;
+                color2 = White;
+                color3 = PAD_STEP;
+            }
+            if(uiPad && playing) tft.drawRect(x, y, w2, h2, PAD_PLAY);
 
             tft.setTextColor(color);
             tft.setCursor(x + cx, y + cy, true);
@@ -8453,7 +8796,7 @@ FLASHMEM void displayJonMode()
     const int16_t cy = (h2 / 2) - 2;
     uint8_t val;
     char buffer[5];
-    tft.setFont(Arial_10);
+    tft.setFont(uiPad ? Arial_9_Bold : Arial_10);
     // steps:
     for(int i = 0; i < 16; i++)
     {
@@ -8467,20 +8810,34 @@ FLASHMEM void displayJonMode()
             color = White;
             color2 = Green;
             color3 = UiInactive;
-            if(show == 1) tft.fillRoundRect(x, y, w2, h2, 1, UiTrack);
+            if(uiPad) color2 = White;
+            if(show == 1) tft.fillRoundRect(x, y, w2, h2, 1, uiPad ? PAD_STEP : UiTrack);
             else tft.drawRoundRect(x, y, w2, h2, 1, UiTrack);
         }
         else
         {   //step OFF
+            if(uiPad) tft.fillRect(x, y, w2, h2, UiCell);
             color = UiInactive;
             color2 = UiInactive;
             color3 = UiTrack;
         }
         
-        if(seq.pos[selTrack] == i + (selBank * 16)) 
+        const bool playing = seq.pos[selTrack] == i + (selBank * 16);
+        if(playing && !uiPad) 
             color = Green;
         else if(selStep == (i + (selBank * 16)) || bitRead(selectedSteps, i + (selBank * 16)) == true || apply2All == true) 
             color = Orange;
+
+        if(uiPad) tft.setFont(show != 0 || color == Orange ? Arial_9_Bold : Arial_9);
+        if(uiPad && color == Orange)
+        {
+            tft.fillRect(x, y, w2, h2, PAD_FILL);   // elegido: ficha roja entera
+            color = White;
+            color2 = White;
+            color3 = PAD_STEP;
+        }
+        else if(uiPad && show != 0) color3 = UiInactive;
+        if(uiPad && playing) tft.drawRect(x, y, w2, h2, PAD_PLAY);   // el que suena: marco verde
 
         tft.setTextColor(color);
 
@@ -8557,7 +8914,8 @@ FLASHMEM void displayJonMode()
             {
                 tft.fillRoundRect(x, y + h3, w2, barH, 1, color3);
                 bar = (w2 * val) / max_;
-                if(bar > 2)
+                if(uiPad) tft.fillRect(x, y + h3, bar, barH, color2);
+                else if(bar > 2)
                 tft.fillRoundRect(x, y + h3, bar, barH, 1, color2);
                 else if(bar > 1)
                 {
@@ -8605,7 +8963,7 @@ FLASHMEM void displayJonMode()
                     segW = continuesNext ? (w + 2) : w2; // edit
                     drawW = min((int16_t)(totalPx - drawn), segW);
 
-                    tft.fillRoundRect(sx, sy + h3, drawW, barH, 1, Green);
+                    tft.fillRoundRect(sx, sy + h3, drawW, barH, 1, uiPad ? White : Green);
 
                     drawn += segW - (2 * continuesNext); // edit
                     step++;

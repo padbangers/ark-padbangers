@@ -469,7 +469,9 @@ enum mainMenuID
         SESSION_LOOP,
         SESSION_DATE,
     CURVE_DOT,       // GLOBAL CONFIG > ENV View
-    LAST_MENU_ID = CURVE_DOT,
+    DEVICE_DELETE,   // DEVICE CONFIG > Delete Device, Delete FX
+    DEVICE_FX_DELETE,
+    LAST_MENU_ID = DEVICE_FX_DELETE,
 
     DUMB_MENU = 255
 };

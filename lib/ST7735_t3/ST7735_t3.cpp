@@ -2881,11 +2881,10 @@ void ST7735_t3::setFont(const ILI9341_t3_font_t &f) {
 	if (font && font->version==23){
 		fontbpp = (font->reserved & 0b000011)+1;
 		fontbppindex = (fontbpp >> 2)+1;
-		fontbppmask = (1 << (fontbppindex+1))-1;
+		fontbppmask = (1 << fontbpp)-1; // a 4 bpp daba 7 en vez de 15
 		fontppb = 8/fontbpp;
 		fontalphamx = 31/((1<<fontbpp)-1);
-		// Ensure text and bg color are different. Note: use setTextColor to set actual bg color
-		if (textcolor == textbgcolor) textbgcolor = (textcolor==0x0000)?0xFFFF:0x0000;
+		// sin fondo (textcolor == textbgcolor), drawFontBlend mezcla con lo que ya hay en el framebuffer
 	}
 }
 
@@ -2963,6 +2962,34 @@ uint32_t ST7735_t3::fetchpixel(const uint8_t *p, uint32_t index, uint32_t x)
 	uint8_t s = ((fontppb-(x % fontppb)-1)*fontbpp);
 	// Mask and return
 	return (b >> s) & fontbppmask;
+}
+
+// Texto suavizado sin fondo: con framebuffer se mezcla con lo que hay debajo; sin él, píxeles enteros.
+// En la flash: lo usan las letras del tema Padbangers, que no es código caliente
+FLASHMEM
+void ST7735_t3::drawFontBlend(const uint8_t *data, uint32_t bitoffset, int32_t x0, int32_t y0, uint32_t width, uint32_t height)
+{
+	uint32_t pixel = 0;
+	const uint32_t fg = (textcolor | (textcolor << 16)) & 0b00000111111000001111100000011111;
+	for (uint32_t j = 0; j < height; j++) {
+		const int32_t py = y0 + j + _originy;
+		for (uint32_t i = 0; i < width; i++, pixel++) {
+			const uint8_t b = data[(bitoffset >> 3) + pixel * fontbpp / 8];
+			const uint8_t level = (b >> ((fontppb - (pixel % fontppb) - 1) * fontbpp)) & fontbppmask;
+			if (level == 0) continue;
+			#ifdef ENABLE_ST77XX_FRAMEBUFFER
+			if (_use_fbtft) {
+				const int32_t px = x0 + i + _originx;
+				if (px < _displayclipx1 || px >= _displayclipx2 || py < _displayclipy1 || py >= _displayclipy2) continue;
+				uint16_t *p = &_pfbtft[py * _width + px];
+				const uint32_t bg = (*p | (*p << 16)) & 0b00000111111000001111100000011111;
+				*p = alphaBlendRGB565Premultiplied(fg, bg, (level * 32 + fontbppmask / 2) / fontbppmask);
+				continue;
+			}
+			#endif
+			if (level >= (1 << (fontbpp - 1))) Pixel(x0 + i, y0 + j, textcolor);
+		}
+	}
 }
 
 void ST7735_t3::drawFontChar(unsigned int c)
@@ -3058,29 +3085,7 @@ void ST7735_t3::drawFontChar(unsigned int c)
 
 		// Anti-alias support
 		if (fontbpp>1){
-			// This branch should, in most cases, never happen. This is because if an
-			// anti-aliased font is being used, textcolor and textbgcolor should always
-			// be different. Even though an anti-alised font is being used, pixels in this
-			// case will all be solid because pixels are rendered on same colour as themselves!
-			// This won't look very good.
-			bitoffset = ((bitoffset + 7) & (-8)); // byte-boundary
-			uint32_t xp = 0;
-			uint8_t halfalpha = 1<<(fontbpp-1);
-			while (linecount) {
-				uint32_t x = 0;
-				while(x<width) {
-					// One pixel at a time, either on (if alpha > 0.5) or off
-					if (fetchpixel(data, bitoffset, xp)>=halfalpha){
-						Pixel(origin_x + x,y,textcolor);
-					}
-					bitoffset += fontbpp;
-					x++;
-					xp++;
-				}
-				y++;
-				linecount--;
-			}
-
+			drawFontBlend(data, (bitoffset + 7) & (-8), origin_x, y, width, height);
 		}
 		// Soild pixels
 		else{

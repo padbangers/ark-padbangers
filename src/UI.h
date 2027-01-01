@@ -485,7 +485,8 @@ FLASHMEM void drawBarFromMenu(uint8_t menuId, uint16_t x, uint16_t y, bool thin 
 
     
     if(maxVal_ == 10 || maxVal_ == 126) mode = 1;
-    if(thin) drawParamLine(x == 0 ? 3 : x + 2, y + 4, 70, val, maxVal_, color, mode, false, 0);
+    if(thin && uiPad) drawParamLine(x == 0 ? padBarX(0) : padBarX(1), y + 4, PAD_BAR_W, val, maxVal_, color, mode, false, 0);
+    else if(thin) drawParamLine(x == 0 ? 3 : x + 2, y + 4, 70, val, maxVal_, color, mode, false, 0);
     else drawParamBar(x, y, 75, 13, val, maxVal_, color, mode);
 }
 
@@ -1098,6 +1099,10 @@ static bool deviceConfigItemShown(uint16_t id)
             return ((deviceInfo[selTrack] | fxInfo[selTrack]) & IS_PSRAM_SAMPLER) != 0;
         case WAVETABLE_LOAD:
             return chan[selTrack].device == WAVETABLE;   // getInfo() no tiene un flag para esto
+        case DEVICE_DELETE:
+            return chan[selTrack].device != NO_DEVICE;
+        case DEVICE_FX_DELETE:
+            return chan[selTrack].devFx != NO_DEVICE;
         case SAMPLE_REC_MENU:
             return (deviceInfo[selTrack] & IS_PSRAM_SAMPLER) != 0 || chan[selTrack].device == SAMPLE_PLAYER;
         default:
@@ -1160,6 +1165,8 @@ static bool browserFromDevice = false;
 // GLOBAL CONFIG y su lista Favorites: al salir de ellas se guardan las opciones en la EEPROM
 static inline bool isOptionsList(uint16_t id) { return id == OPTIONS || id == FAVORITES_MENU || id == SESSION_MENU; }
 
+bool pickOpen();   // devicePicker.h
+
 FLASHMEM
 void setMenu(uint8_t newMenu, bool callBack)
 {
@@ -1206,6 +1213,8 @@ void setMenu(uint8_t newMenu, bool callBack)
     
     selMenu = keepAllTracks ? newMenu : getCurrentId(menu);  // y aqui tambien esta el tema...
     if(selMenu != SAMPLES_ON_MICROSD_2) { browserFromDevice = false; markedCount = 0; } // fuera del navegador
+    // opened from elsewhere: makeItSpecial() ran with the old selMenu, and did not look for what the track has
+    if(oldMenu_ != selMenu && pickOpen()) makeItSpecial();
     if(selMenu != DEVICE_ADD) routingForgetDevice(); // fuera de la lista de devices: la matriz ya no espera uno
     if(wasInWavetables && !(selMenu == WAVETABLE_LOAD && specialUi)) wt::menuExit();
     if(oldMenu_ != selMenu && !keepAllTracks)
@@ -1841,7 +1850,7 @@ FLASHMEM
 static void stopSampler(uint8_t t)
 {
     if(chan[t].device == SAMPLE_PLAYER_MELODIC) static_cast<samplePlayerMelodic*>(waves[t])->wave.stop();
-    else if(chan[t].device == SLICER) static_cast<loopPlayer*>(waves[t])->wave.stop();
+    else if(chan[t].device == SLICER) static_cast<loopPlayer*>(waves[t])->stopAll();
     else if(chan[t].device == LOOP_PLAYER) static_cast<WarpLoop*>(waves[t])->wave.stop();
     else static_cast<samplePlayerGranular*>(waves[t])->wave.stop();
 }
@@ -2005,6 +2014,66 @@ static bool browserMark(uint8_t encoder, bool isEncoder, bool state, int8_t amou
 }
 // ---- fin del navegador de samples ----------------------------------------------------------------------------
 
+// the track gets this device: from SELECT DEVICE, and NO_DEVICE from DEVICE CONFIG > Delete Device
+FLASHMEM
+static void chooseDevice(uint8_t dev)
+{
+    if(deviceInfo[selTrack] & IS_DEVICE) clearDeviceLanes();
+    
+    selPage = 0;
+    chan[selTrack].device = dev;
+    memset(chan[selTrack].devPresetName, 0, sizeof(chan[selTrack].devPresetName));
+    strcpy(chan[selTrack].devPresetName, deviceName[deviceRow(dev)]);
+    
+    deviceConstructor(selTrack, true, false);
+    if((deviceInfo[selTrack] & ASSIGN_OUTPUT) && chan[selTrack].device == CV_RECORDER)
+    {
+        prepareCvRecorderLanes(selTrack);
+    }
+    // elegido desde la matriz (celda de un track sin device): vuelve a ella
+    if(routingDeviceChosen()) {}
+    else if(deviceInfo[selTrack] & ASSIGN_OUTPUT)
+    {
+        openDeviceOutMenu();
+    }
+    else if(deviceInfo[selTrack] & IS_PSRAM_SAMPLER)
+    {
+        setMenu(SAMPLE_LOADER, true);
+    }
+    else if(chan[selTrack].device == WAVETABLE)
+    {
+        setMenu(WAVETABLE_LOAD, true);
+        wt::menuEnter();
+    }
+    else
+    {
+        setMenu(DEVICE_MENU, true);
+    }
+    AudioInterrupts();
+}
+
+FLASHMEM
+static void chooseDeviceFx(uint8_t fx)
+{
+    // hacer un clear para fx:
+    chan[selTrack].devFx = fx;
+    if((!(deviceInfo[selTrack] & IS_DEVICE) || (deviceInfo[selTrack] & (IS_CV | IS_MIDI_ONLY)))
+        && (chan[selTrack].devFx != NO_DEVICE))
+    {
+        chan[selTrack].devFx = NO_DEVICE;
+        printMsg("No audio device!", false);
+    }
+    else
+    {
+        if(chan[selTrack].devFx != NO_DEVICE) clearDevFxLanes();
+        // el isNew debemos de especificarlo para el device o el fx...
+        deviceConstructor(selTrack, false, true);
+        setMenu(DEVICE_MENU, true);
+        selPage = 2;
+    }
+    AudioInterrupts();
+}
+
 // accion de las listas de menus: no necesita velocidad, va en flash para dejar sitio en RAM1
 FLASHMEM
 void listAction(uint8_t encNumber = 0)
@@ -2089,57 +2158,10 @@ void listAction(uint8_t encNumber = 0)
             printMsg("Erase project, are you sure?", true, false, DIALOG_CRITICAL);
             break;
         case DEVICE_ADD:
-            if(deviceInfo[selTrack] & IS_DEVICE) clearDeviceLanes();
-            
-            selPage = 0;
-            chan[selTrack].device = deviceList[uiSelect];
-            memset(chan[selTrack].devPresetName, 0, sizeof(chan[selTrack].devPresetName));
-            strcpy(chan[selTrack].devPresetName, deviceName[deviceRow(deviceList[uiSelect])]);
-            
-            deviceConstructor(selTrack, true, false);
-            if((deviceInfo[selTrack] & ASSIGN_OUTPUT) && chan[selTrack].device == CV_RECORDER)
-            {
-                prepareCvRecorderLanes(selTrack);
-            }
-            // elegido desde la matriz (celda de un track sin device): vuelve a ella
-            if(routingDeviceChosen()) {}
-            else if(deviceInfo[selTrack] & ASSIGN_OUTPUT)
-            {
-                openDeviceOutMenu();
-            }
-            else if(deviceInfo[selTrack] & IS_PSRAM_SAMPLER)
-            {
-                setMenu(SAMPLE_LOADER, true);
-            }
-            else if(chan[selTrack].device == WAVETABLE)
-            {
-                setMenu(WAVETABLE_LOAD, true);
-                wt::menuEnter();
-            }
-            else
-            {
-                setMenu(DEVICE_MENU, true);
-            }
-            AudioInterrupts();
+            chooseDevice(deviceList[uiSelect]);
             break;
-        case DEVICE_FX_ADD:    
-            // hacer un clear para fx:
-            chan[selTrack].devFx = devFxList[uiSelect];
-            if((!(deviceInfo[selTrack] & IS_DEVICE) || (deviceInfo[selTrack] & (IS_CV | IS_MIDI_ONLY)))
-                && (chan[selTrack].devFx != NO_DEVICE))
-            {
-                chan[selTrack].devFx = NO_DEVICE;
-                printMsg("No audio device!", false);
-            }
-            else
-            {
-                if(chan[selTrack].devFx != NO_DEVICE) clearDevFxLanes();
-                // el isNew debemos de especificarlo para el device o el fx...
-                deviceConstructor(selTrack, false, true);
-                setMenu(DEVICE_MENU, true);
-                selPage = 2;
-            }
-            AudioInterrupts();
+        case DEVICE_FX_ADD:
+            chooseDeviceFx(devFxList[uiSelect]);
             break;
         case SCALE_EDITOR:
         case SCALE_EDITOR_2:
@@ -2153,6 +2175,7 @@ void listAction(uint8_t encNumber = 0)
             {
                 cleanPlocks();
             }
+            else if(uiPad) popUpTimer = 0;
             break;
         case DEVICE_MENU:
             // enc click+shift -> set def device param (and mode settings)
@@ -3774,6 +3797,7 @@ void mainEdit(uint8_t encId, int8_t rawAmount, int8_t amount, uint8_t menuId)
             if(specialUi == true) 
             {
                 selParam = MIXER_SEND2_PARAM - encId;
+                if(uiPad) popUpTimer = 0;   // el valor, en el sitio del nombre (drawPadParam); los demás temas no lo enseñan aquí
                 if(masterSelect == false)
                 {   
                     if(!autoParamLock(amount))
@@ -3975,8 +3999,10 @@ void mainEdit(uint8_t encId, int8_t rawAmount, int8_t amount, uint8_t menuId)
                     {
                         const uint8_t max_ = devMaxVar(selTrack, devParam);
                         backupSystem.autoBackup(BACKUP_SCENE, selTrack, selPatt, selScene); // selScene para el undo...
+                        const uint8_t before = chan[selTrack].scn[selScene].deviceParams[devParam];
                         chan[selTrack].scn[selScene].deviceParams[devParam] =
-                            editParam(chan[selTrack].scn[selScene].deviceParams[devParam], amount, max_);
+                            editParam(before, amount, max_);
+                        if(chan[selTrack].device == GENSEQ && devParam == GenSeq::mode) genModeTurned(selTrack, selScene, before);
                         //update antes de setParam (ya que este usa trkscn):
                         updateScene(devParam);
                         if(deviceInfo[selTrack] & IS_DEVICE)
@@ -3999,7 +4025,7 @@ void mainEdit(uint8_t encId, int8_t rawAmount, int8_t amount, uint8_t menuId)
                         chan[selTrack].scn[selScene].fxParams[devFxParam] =
                             editParam(chan[selTrack].scn[selScene].fxParams[devFxParam], amount, max_);
                         //update antes de setParam:
-                        if(deviceInfo[selTrack] & HAS_LOOP_PAGE) chan[selTrack].scn[selScene].fxParams[1] = LOOP_MARK;
+                        if(chan[selTrack].device == ENVELOPE) chan[selTrack].scn[selScene].fxParams[1] = LOOP_MARK;
                         updateScene(selParam - DEV_1_PARAM);
                         if((fxInfo[selTrack] & IS_DEVICE) || (deviceInfo[selTrack] & HAS_LOOP_PAGE))
                         {
@@ -5439,6 +5465,8 @@ static void clearValueEncPlocks()
     }
 }
 
+bool pickInput(uint8_t id, bool isEncoder, bool state, int8_t amount); // devicePicker.h
+
 // pantallas de lista: los encoders de la derecha hacen lo mismo que los de la izquierda
 static bool isListScreen()
 {
@@ -5449,8 +5477,6 @@ static bool isListScreen()
         case SAVE_PROJECT:
         case LOAD_TEMPLATE:
         case ERASE_PROJECT:
-        case DEVICE_ADD:
-        case DEVICE_FX_ADD:
         case SAMPLE_LOADER:
         case SAMPLES_ON_MICROSD:
         case SAMPLES_ON_MICROSD_2:
@@ -6024,6 +6050,8 @@ void processUI(uint8_t buttonId, int8_t val, bool isEncoder = false)
             if(isEncoder) rangeStart = -1;
         }
 
+        if(pickInput(buttonId, isEncoder, state, amount)) return;
+
         if(isListScreen())
         {
             if(buttonId == ENC_VALUE) buttonId = ENC_SELECT;
@@ -6204,7 +6232,7 @@ void processUI(uint8_t buttonId, int8_t val, bool isEncoder = false)
                     if(deviceAddPress()) break; // segundo click sin device: abre Select Device
                     selPage++;
                     if(selPage == 1 && (devParamName(selTrack, 4)[0] == ' ')) selPage = 2;
-                    if(selPage == 2 + ((fxInfo[selTrack] & IS_DEVICE) || (deviceInfo[selTrack] & HAS_LOOP_PAGE))) selPage = 0;          
+                    if(selPage == 2 + ((fxInfo[selTrack] & IS_DEVICE) || loopPage(selTrack))) selPage = 0;          
                 }
                 else 
                 {
@@ -7692,6 +7720,12 @@ void processUI(uint8_t buttonId, int8_t val, bool isEncoder = false)
                 break;
             case COPY_TRACK_TO_ALL_SCENES:
                 copyTrackToAllScenes();
+                break;
+            case DEVICE_DELETE:
+                chooseDevice(NO_DEVICE);
+                break;
+            case DEVICE_FX_DELETE:
+                chooseDeviceFx(NO_DEVICE);
                 break;
             case CLEAR_PROJECT:
                 destroyer();

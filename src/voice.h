@@ -10,6 +10,7 @@
 #include "synth_fm4.h"
 #include "synth_texture.h"
 #include "synth_loop.h"
+#include "gen_core.h"
 #include "effect_loopenv.h"
 #include "synth_modalvoice.h"
 #include "synth_vosim.h"
@@ -43,7 +44,7 @@ constexpr uint16_t NO_SCOPE         = 1 << 11; // sin osciloscopio de device
 constexpr uint16_t DIRECT_PLOCKS    = 1 << 12; // los plocks van a setParam sin esperar al noteOn
 constexpr uint16_t ASSIGN_OUTPUT    = 1 << 13; // al crearlo se abre el menú de salida física
 constexpr uint16_t IS_RAW           = 1 << 14; // sin vca (suena sin notas): el mute corta su salida con mute__
-constexpr uint16_t HAS_LOOP_PAGE    = 1 << 15; // ENVELOPE: LOOP en la tercera página, en el sitio del primer param del FX (loop__)
+constexpr uint16_t HAS_LOOP_PAGE    = 1 << 15; // tercera página en el sitio de los params del FX, que un CV no tiene. ENVELOPE: LOOP (loop__); GENSEQ: RANGE, OCTAVE, GATE, solo en STEP
 
 class SynthVoice
 {
@@ -2402,6 +2403,123 @@ class Voct final : public SynthVoice
     virtual int8_t getVal() const override {return capture.getLastSampleInt8();}
 
 };
+
+// GENSEQ (Padbangers): a sequencer as a device. The notes are made in genSeq.h, once per tic of the song; here are its values
+// and its CV output, a calibrated v/oct as that of VOCT. What sends the notes is playSynth: CV, gate, MIDI, or another track
+class GenSeq final : public SynthVoice
+{
+    AudioSynthWaveformDc dc;
+    AudioSampleCapture capture;
+    AudioConnection cord1;
+
+    uint8_t output = 0;
+    bool internal = false;  // OUT = a track: the CV output stays at 0 V
+    int8_t internalVal = 0; // what the other tracks can use as a modulation source
+
+  public:
+    GenCore core;
+    bool sounding = false;  // a note is on
+    bool busy = false;      // genSeq.h is sending: its note off does not end the next note
+    enum param_
+    {
+      mode, pattern, density, length,
+      chance,     // STEP: RANDOM. TURING: LOCK
+      speed, scale,
+      out,        // EXT, track 1 to 16. The same place as in CvRecorder
+    };
+    enum fxParam_ { range, octave, gate };                  // third page of STEP: fxParams, see HAS_LOOP_PAGE
+    // TURING has two pages and other knobs in two places. What STEP has there waits in fxParams: PATTERN in range (it is also
+    // the start of the register), DENSITY in octave. genModeTurned() in genSeq.h changes them over
+    enum turingParam_ { turingRange = pattern, turingOctave = density };
+    enum scale_ { OFF, MAIN, AUX, CHORD, FIRST };           // SCALE: from FIRST on, those of myScales
+
+    ~GenSeq();
+    GenSeq();
+    AudioStream& getOutputStream(void) {AudioStream& result {dc}; return result;};
+
+    void noteOn(uint8_t MIDInote, uint8_t MIDIvel, bool slide);
+    void noteOff(void);
+    void setParam(uint8_t param, uint8_t val);
+    modData2 defParamSet(uint8_t track, uint8_t param);
+    static uint8_t fxMax(uint8_t param);
+    static const char* fxName(uint8_t param);
+
+    bool isPlaying(void) {return sounding;};
+    uint16_t getInfo() const override { return IS_DEVICE | NEEDS_NOTES | IS_CV | NO_SCOPE | NEEDS_OUT_NUMBER | DIRECT_PLOCKS | ASSIGN_OUTPUT | HAS_LOOP_PAGE; }
+    virtual int8_t getVal() const override {return internal ? internalVal : capture.getLastSampleInt8();}
+};
+
+FLASHMEM GenSeq::GenSeq()
+{
+  cord1.connect(dc, 0, capture, 0);
+  dc.setClanActive(true);
+  core.stir(micros() * 2654435761u);
+}
+
+FLASHMEM GenSeq::~GenSeq(){DEVICE_DESTRUCTOR;}
+
+FLASHMEM void GenSeq::noteOn(uint8_t MIDInote, uint8_t MIDIvel, bool slide)
+{
+  (void)MIDIvel;
+  (void)slide;
+  sounding = true;
+  const float level = ((MIDInote - 60) * calibPlusFive[output] / 60) + calibZero[output];
+  if(internal) internalVal = constrain((int)level >> 8, -128, 127);
+  else dc.amplitude(level * (1.0f / 32767.0f));
+}
+
+FLASHMEM void GenSeq::noteOff(void)
+{
+  sounding = false;
+  if(!busy) core.silent();
+}
+
+FLASHMEM void GenSeq::setParam(uint8_t param, uint8_t val)
+{
+  switch(param)
+  {
+    case out:
+      if(internal != (val != 0))
+      {
+        internal = val != 0;
+        if(internal) dc.amplitude(calibZero[output] * (1.0f / 32767.0f));
+      }
+      break;
+    case output__:
+      output = constrain(val, 0, 7);
+      break;
+  }
+}
+
+FLASHMEM modData2 GenSeq::defParamSet(uint8_t track, uint8_t param)
+{
+  (void)track;
+  modData2 result;
+  switch(param)
+  {
+    case mode: result.defVal = GenCore::TURING; break;
+    case turingRange: result.defVal = GenCore::RANGE_; break;
+    case turingOctave: result.defVal = 3; break;
+    case length: result.defVal = GenCore::STEPS - 1; break;     // TURING: 8, its maximum
+    case chance: result.defVal = 127; break;    // LOCK: the loop stays
+    case speed: result.defVal = 4; break;       // 1/16
+    case scale: result.defVal = MAIN; break;
+    default: result.defVal = 0; break;
+  }
+  return result;
+}
+
+FLASHMEM uint8_t GenSeq::fxMax(uint8_t param)
+{
+  switch(param) { case range: return 36; case octave: return 6; case gate: return 100; }
+  return 0;
+}
+
+FLASHMEM const char* GenSeq::fxName(uint8_t param)
+{
+  switch(param) { case range: return "RANGE"; case octave: return "OCTAVE"; case gate: return "GATE"; }
+  return " ";
+}
 
 FLASHMEM Voct::Voct() {
   cord1.connect(lfo, 0, vibEnv, 0);
@@ -5366,12 +5484,124 @@ FLASHMEM modData2 PolyGrains::defParamSet(uint8_t track, uint8_t param)
   return result;
 }
 
+// un loop del pool a tempo con la canción, para LOOP y para los modos WARP del Slicer: los golpes de cada slot,
+// el sample puesto y la posición que le toca en cada tic
+class LoopClock
+{
+  private:
+    AudioSynthLoop& wave;
+    SamplePoolManager& pool;
+    // los golpes de cada slot, buscados al cargarlo (se lee el sample entero: no puede ser en el noteOn). PSRAM
+    struct Hits { uint32_t at[LoopCore::HITS]; };
+    Hits* hits;
+    uint8_t counts[16] = {};
+    uint8_t playing = 255;             // el slot que está puesto
+    uint8_t length_ = 0;               // 0 AUTO
+    uint8_t lastTic = 0;               // 0: el siguiente tic toma la posición de la que parte
+    float beats = 4.0f, target = 0.0f;
+    float off = 0.0f;                  // lo que le faltaba al loop para estar donde pide la nota
+
+    void putSample(uint8_t s);
+
+  public:
+    LoopClock(AudioSynthLoop& wave_, SamplePoolManager& pool_);
+    ~LoopClock() { if(hits) extmem_free(hits); }
+    void prepare(uint8_t s);           // slot recién cargado o vaciado
+    void setLength(uint8_t val);       // 0 AUTO, 1, 2, 4... negras
+    bool noteOn(uint8_t s, float from, float amplitude); // from: 0..1 del loop. false: ya estaba ahí y sigue
+    void tic(uint8_t val);
+
+    // para la pantalla
+    bool hasSample() const { return playing < 16; }
+    float getBeats() const { return beats; }
+    uint8_t hitCount(uint8_t s) const { return counts[s & 15]; }
+    float hitPlace(uint8_t s, uint8_t i) { const uint32_t n = pool.getSamples(s & 15); return n ? (float)hits[s & 15].at[i] / n : 0.0f; }
+    float place() const { const float p = wave.position() / beats; return p < 1.0f ? p : 0.0f; }
+};
+
+FLASHMEM LoopClock::LoopClock(AudioSynthLoop& wave_, SamplePoolManager& pool_) : wave(wave_), pool(pool_)
+{
+  hits = (Hits*)extmem_malloc(16 * sizeof(Hits));   // sin memoria, BEATS no corta
+  wave.tempo(tempo);
+}
+
+// slot recién cargado o vaciado
+FLASHMEM void LoopClock::prepare(uint8_t s)
+{
+  if(s > 15) return;
+  if(s == playing) { wave.stop(); playing = 255; }
+  counts[s] = 0;
+  if(!hits || !pool.isSlotLoaded(s)) return;
+  for(uint8_t i = 0; i < 16; i++)   // el mismo sample en otro slot
+  {
+    if(i == s || counts[i] == 0 || pool.getBuffer(i) != pool.getBuffer(s)) continue;
+    hits[s] = hits[i];
+    counts[s] = counts[i];
+    return;
+  }
+  counts[s] = LoopCore::findHits(pool.getBuffer(s), pool.getSamples(s), pool.getChannels(s), hits[s].at);
+}
+
+// el sample elegido, en la siguiente nota: hasta entonces sigue el que suena
+FLASHMEM void LoopClock::putSample(uint8_t s)
+{
+  playing = s;
+  const uint32_t frames = pool.getSamples(s);
+  // AUTO: con el tempo de ahora, y no cambia hasta el siguiente sample
+  beats = length_ ? (float)(1 << (length_ - 1)) : LoopCore::guessBeats(frames, tempo);
+  wave.source(pool.getBuffer(s), frames, pool.getChannels(s), beats, hits ? hits[s].at : nullptr, counts[s]);
+}
+
+FLASHMEM void LoopClock::setLength(uint8_t val)
+{
+  if(val == length_) return;
+  length_ = val;
+  if(playing > 15) return;
+  beats = val ? (float)(1 << (val - 1)) : LoopCore::guessBeats(pool.getSamples(playing), tempo);
+  wave.setBeats(beats);
+  lastTic = 0;
+}
+
+FLASHMEM bool LoopClock::noteOn(uint8_t s, float from, float amplitude)
+{
+  if(s != playing) putSample(s);
+  wave.tempo(tempo);
+  from *= beats;
+  off = from - wave.position();
+  if(off > beats * 0.5f) off -= beats;
+  else if(off < beats * -0.5f) off += beats;
+  const bool anew = wave.noteOn(from, amplitude);
+  if(anew) off = 0.0f;   // empieza de nuevo, justo ahí
+  lastTic = 0;
+  return anew;
+}
+
+// 24 por negra: el loop sigue a la canción también con reloj externo
+FLASHMEM void LoopClock::tic(uint8_t val)
+{
+  if(!wave.isPlaying()) { lastTic = 0; return; }
+  const uint8_t passed = (val + 72 - lastTic) % 72;
+  wave.tempo(tempo);
+  if(lastTic == 0 || passed == 0 || passed > 6)   // la nota pudo caer entre dos tics: se mide desde ella
+  {
+    target = wave.position() + off;
+    off = 0.0f;
+    if(target < 0.0f) target += beats;
+  }
+  else target += passed * (1.0f / 24.0f);
+  while(target >= beats) target -= beats;
+  lastTic = val;
+  wave.sync(target);
+}
+
 class loopPlayer final : public SynthVoice
 {
 
   public:
     SamplePoolManager myPool;
     AudioPlayArrayResmp wave;
+    AudioSynthLoop warp;   // modos WARP. Sin ellos deja pasar lo que sale de wave
+    LoopClock clock;
 
   private:
 
@@ -5381,6 +5611,7 @@ class loopPlayer final : public SynthVoice
     AudioEffectExpEnvelope env2;
     AudioFilterStateVariable filtL, filtR;
     AudioMixer4 mixL, mixR;
+    AudioConnection cordW1, cordW2;
     AudioConnection cord1;
     AudioConnection cord2;
     AudioConnection cord3;
@@ -5401,14 +5632,23 @@ class loopPlayer final : public SynthVoice
     uint8_t initSlice; // first slice to play
     uint8_t loopPlayMode; // como se reproduciran los slices
     uint8_t totalSlices;
+    uint8_t attack_ = 0;
+    bool warping = false;   // la última nota fue de un modo WARP
     enum loopPlayMode
     {
       LOOP_STOP,
       LOOP_FORWARD,
       LOOP_BACKWARD,
       LOOP_RANDOM,
-      LOOP_HOLD
+      LOOP_HOLD,
+      // se guardan en los proyectos. El loop entero a tempo con la canción, en el orden de LoopCore::Mode
+      WARP_REPITCH,
+      WARP_BEATS,
+      WARP_TONES
     };
+
+    void warpNote(uint8_t MIDIvel);
+    void leaveWarp();
 
   public:
     
@@ -5422,77 +5662,7 @@ class loopPlayer final : public SynthVoice
 
     loopPlayer( );
     
-    void noteOn(uint8_t MIDInote, uint8_t MIDIvel, bool slide)
-    {
-      (void)MIDInote;
-      (void)slide;
-      if(ready){
-        switch(loopPlayMode)
-        {
-          case LOOP_STOP:
-            selSlice = initSlice;
-            break;
-          case LOOP_FORWARD:
-            selSlice++;
-            if(selSlice >= totalSlices) selSlice = initSlice;
-            break;
-          case LOOP_BACKWARD:
-            selSlice--;
-            if(selSlice < 0) selSlice = initSlice;
-            break;
-          case LOOP_RANDOM:
-            selSlice = random(totalSlices);
-            break;
-          case LOOP_HOLD:
-            // selSlice = selSlice;
-            break;
-        }
-
-        amp.gain(volumeTable[MIDIvel]);
-        amp2.gain(volumeTable[MIDIvel]);
-
-
-        // Conversión directa a milisegundos (ajustado por pitch)
-        const float slice_ms = (sliceSize * 1000.0f) / (AUDIO_SAMPLE_RATE_EXACT * pitchRate);
-
-        float hold_ms, decay_ms;
-        if(decay1 <= 50)
-        {
-            // 0-50: decay crece de 0% a 100%, hold = 0
-            hold_ms = 0.0f;
-            decay_ms = slice_ms * decay1 / 50.0f;
-        }
-        else
-        {
-            // 50-100: hold crece de 0% a 90%, decay decrece de 100% a 10%
-            const float t = (decay1 - 50) / 50.0f;  // 0.0 a 1.0
-            hold_ms = slice_ms * t * 0.90f;
-            decay_ms = slice_ms * (1.0f - t * 0.90f);
-        }
-
-        env.hold(hold_ms);
-        env2.hold(hold_ms);
-        env.decay(decay_ms);
-        env2.decay(decay_ms);
-        env.noteOn();
-        env2.noteOn();
-        uint32_t playStart = uint32_t(sliceSize * selSlice);
-        uint32_t playEnd = uint32_t(sliceSize * (selSlice + 1));
-        // nunca más allá del final del sample
-        if(playEnd > audio_samples) playEnd = audio_samples;
-        if(channels == 2)
-        {
-          playStart &= ~1;  // Forzar a par para no intercambiar canales
-          playEnd &= ~1;  // Forzar a par para no intercambiar canales
-        }
-        if(playStart >= playEnd) return;
-
-        wave.setPlayStart(play_start_arbitrary, playStart);
-        wave.playRaw(buffer, playEnd, channels);
-
-      }
-
-    }
+    void noteOn(uint8_t MIDInote, uint8_t MIDIvel, bool slide);
 
     enum param_
     {
@@ -5507,99 +5677,7 @@ class loopPlayer final : public SynthVoice
       djFilter
     };
 
-    void setParam(uint8_t param, uint8_t val)
-    {
-      switch(param)
-      {
-        case setSample:
-          val = myPool.selectSlot(constrain(val, 0, 15));   // un slot vacío no quita el sample que había
-          if(poolSlot != val || ready == false)
-          {
-            bool ready2 = ready;
-            poolSlot = val;
-            ready = myPool.isSlotLoaded(poolSlot);
-            if(ready) {
-              channels = myPool.getChannels(poolSlot);
-
-              audio_samples = myPool.getSamples(poolSlot);
-              buffer = myPool.getBuffer(poolSlot);
-              // los slices son del sample nuevo: con el tamaño del anterior, uno más corto se leería fuera de su buffer
-              if(totalSlices > 0) sliceSize = audio_samples / totalSlices;
-            }
-
-          }
-          break;
-        
-        case setMaxSlices:
-
-          {
-            totalSlices = val + 1;
-            sliceSize = audio_samples / totalSlices; 
-   
-          }
-          break;
-        
-        case selectSlice:
-          initSlice = constrain(val, 0, totalSlices - 1);
-          break;
-        case selectLoopPlayMode:
-          loopPlayMode = constrain(val, 0, LOOP_HOLD);
-          break;
-           
-        case setPitch:
-          if(val > 120) val = 120;
-          pitchRate = pitch[val];
-          wave.setPlaybackRate(pitchRate);
-          break;
-        case attack:
-          env.attack(val / 2.0f);
-          env2.attack(val / 2.0f);
-          break;
-        case decay:
-          decay1 = constrain(val, 0, 100);
-          break;
-        case djFilter:
-          if(val < 63)  // LP
-          {
-            mixL.gain(0, 1.0f);
-            mixL.gain(1, 0.0f);
-            mixL.gain(2, 0.0f);
-
-            mixR.gain(0, 1.0f);
-            mixR.gain(1, 0.0f);
-            mixR.gain(2, 0.0f);
-
-            filtL.frequency(filterTable[(val * 2) + 3]);
-            filtR.frequency(filterTable[(val * 2) + 3]);
-          }
-          else if(val > 63) // HP
-          {
-            mixL.gain(0, 0.0f);
-            mixL.gain(1, 0.0f);
-            mixL.gain(2, 1.0f);
-
-            mixR.gain(0, 0.0f);
-            mixR.gain(1, 0.0f);
-            mixR.gain(2, 1.0f);
-            filtL.frequency(filterTable[(val - 64) * 2]);
-            filtR.frequency(filterTable[(val - 64) * 2]);
-          }
-          else // val == 63 bypass
-          {
-            mixL.gain(0, 0.0f);
-            mixL.gain(1, 1.0f);
-            mixL.gain(2, 0.0f);
-            mixR.gain(0, 0.0f);
-            mixR.gain(1, 1.0f);
-            mixR.gain(2, 0.0f);
-          }
-          break;
-        case reload__: // el sample pool ha recargado un slot: se vuelve a leer en el próximo setSample
-          ready = false;
-   
-          break;
-      }
-    }
+    void setParam(uint8_t param, uint8_t val);
 
 private:
 
@@ -5609,6 +5687,7 @@ public:
     {
       // if(previewReady == false) generatePreview();
       int pos = 0;
+      if(warping) return warp.isPlaying() ? clock.place() * 158 : 0;
       if(ready == true)
       {
         pos = wave.positionMillis() * 158 / ((audio_samples * 10 * channels) / 441); 
@@ -5617,19 +5696,32 @@ public:
     }
 
 
+    static const uint8_t WARP_OCTAVE = 12;   // PITCH en WARP, arriba y abajo: ver WarpLoop::OCTAVE
+    static const uint8_t LAST_SLICE_MODE = LOOP_HOLD;
+    static bool isWarp(uint8_t mode) { return mode > LOOP_HOLD; }
+    static bool isRepitch(uint8_t mode) { return mode == WARP_REPITCH; }
+    bool tonesFull() const { return loopPlayMode == WARP_TONES && !warp.hasTones(); }
+    // stop y mute (stopSdOneShots). Los slices se acaban solos, como siempre
+    void stopLoop() { if(warping) warp.fadeOut(15.0f); }
+    void stopAll() { wave.stop(); warp.stop(); }
+
     modData2 defParamSet(uint8_t track, uint8_t param);
 
     void noteOff(void)
     {
     };
     
-    bool isPlaying(void) {return wave.isPlaying();};
-    uint16_t getInfo() const override { return IS_DEVICE | NEEDS_NOTES | IS_STEREO | IS_PSRAM_SAMPLER | NO_SCOPE; }
+    bool isPlaying(void) {return wave.isPlaying() || warp.isPlaying();};
+    uint16_t getInfo() const override { return IS_DEVICE | NEEDS_NOTES | IS_STEREO | IS_PSRAM_SAMPLER | NO_SCOPE | NEEDS_TEMPO | NEEDS_UPDATE; }
 };
 
 FLASHMEM loopPlayer::loopPlayer( ): 
-cord1(wave, 0, env, 0), // cord2(env, 0, amp, 0)
-cord2(wave, 1, env2, 0),
+warp(true),
+clock(warp, myPool),
+cordW1(wave, 0, warp, 0),
+cordW2(wave, 1, warp, 1),
+cord1(warp, 0, env, 0), // cord2(env, 0, amp, 0)
+cord2(warp, 1, env2, 0),
 cord3(env, 0, filtL, 0),
 cord4(env2, 0, filtR, 0),
 
@@ -5647,6 +5739,7 @@ cord12(mixR, 0, amp2, 0)
   
   wave.enableInterpolation(true);
   wave.stopWhenSilent(&env); // deja de leer la slice cuando acaba el decay
+  warp.stopWhenSilent(&env);
   env.sustain(0.0);
   env.release(0.0);
   env.attack(0.0);
@@ -5658,7 +5751,241 @@ cord12(mixR, 0, amp2, 0)
 
 FLASHMEM loopPlayer::~loopPlayer() {
   DEVICE_DESTRUCTOR;
+  warp.stop();
+}
 
+// en flash, como en LOOP: corren una vez por nota y el ITCM va justo
+FLASHMEM void loopPlayer::noteOn(uint8_t MIDInote, uint8_t MIDIvel, bool slide)
+{
+  (void)MIDInote;
+  (void)slide;
+  if(loopPlayMode > LOOP_HOLD) { warpNote(MIDIvel); return; }
+  if(ready){
+    switch(loopPlayMode)
+    {
+      case LOOP_STOP:
+        selSlice = initSlice;
+        break;
+      case LOOP_FORWARD:
+        selSlice++;
+        if(selSlice >= totalSlices) selSlice = initSlice;
+        break;
+      case LOOP_BACKWARD:
+        selSlice--;
+        if(selSlice < 0) selSlice = initSlice;
+        break;
+      case LOOP_RANDOM:
+        selSlice = random(totalSlices);
+        break;
+      case LOOP_HOLD:
+        // selSlice = selSlice;
+        break;
+    }
+
+    amp.gain(volumeTable[MIDIvel]);
+    amp2.gain(volumeTable[MIDIvel]);
+
+
+    // Conversión directa a milisegundos (ajustado por pitch)
+    const float slice_ms = (sliceSize * 1000.0f) / (AUDIO_SAMPLE_RATE_EXACT * pitchRate);
+
+    float hold_ms, decay_ms;
+    if(decay1 <= 50)
+    {
+        // 0-50: decay crece de 0% a 100%, hold = 0
+        hold_ms = 0.0f;
+        decay_ms = slice_ms * decay1 / 50.0f;
+    }
+    else
+    {
+        // 50-100: hold crece de 0% a 90%, decay decrece de 100% a 10%
+        const float t = (decay1 - 50) / 50.0f;  // 0.0 a 1.0
+        hold_ms = slice_ms * t * 0.90f;
+        decay_ms = slice_ms * (1.0f - t * 0.90f);
+    }
+
+    env.hold(hold_ms);
+    env2.hold(hold_ms);
+    env.decay(decay_ms);
+    env2.decay(decay_ms);
+    env.noteOn();
+    env2.noteOn();
+    if(warping) leaveWarp();
+    uint32_t playStart = uint32_t(sliceSize * selSlice);
+    uint32_t playEnd = uint32_t(sliceSize * (selSlice + 1));
+    // nunca más allá del final del sample
+    if(playEnd > audio_samples) playEnd = audio_samples;
+    if(channels == 2)
+    {
+      playStart &= ~1;  // Forzar a par para no intercambiar canales
+      playEnd &= ~1;  // Forzar a par para no intercambiar canales
+    }
+    if(playStart >= playEnd) return;
+
+    wave.setPlayStart(play_start_arbitrary, playStart);
+    wave.playRaw(buffer, playEnd, channels);
+
+  }
+
+}
+
+FLASHMEM void loopPlayer::setParam(uint8_t param, uint8_t val)
+{
+  switch(param)
+  {
+    case setSample:
+      val = myPool.selectSlot(constrain(val, 0, 15));   // un slot vacío no quita el sample que había
+      if(poolSlot != val || ready == false)
+      {
+        bool ready2 = ready;
+        poolSlot = val;
+        ready = myPool.isSlotLoaded(poolSlot);
+        if(ready) {
+          channels = myPool.getChannels(poolSlot);
+
+          audio_samples = myPool.getSamples(poolSlot);
+          buffer = myPool.getBuffer(poolSlot);
+          // los slices son del sample nuevo: con el tamaño del anterior, uno más corto se leería fuera de su buffer
+          if(totalSlices > 0) sliceSize = audio_samples / totalSlices;
+        }
+
+      }
+      break;
+    
+    case setMaxSlices:
+
+      {
+        totalSlices = val + 1;
+        sliceSize = audio_samples / totalSlices; 
+   
+      }
+      break;
+    
+    case selectSlice:
+      initSlice = constrain(val, 0, totalSlices - 1);
+      break;
+    case selectLoopPlayMode:
+      loopPlayMode = constrain(val, 0, WARP_TONES);
+      if(loopPlayMode > LOOP_HOLD)
+      {
+        // la memoria de TONES, solo si se usa; si no queda, suena como BEATS
+        if(loopPlayMode == WARP_TONES) warp.openTones();
+        warp.mode(loopPlayMode - WARP_REPITCH);
+      }
+      break;
+       
+    case setPitch:
+      if(val > 120) val = 120;
+      pitchRate = pitch[val];
+      wave.setPlaybackRate(pitchRate);
+      warp.pitch(pitch[constrain(val, 60 - WARP_OCTAVE, 60 + WARP_OCTAVE)]);
+      break;
+    case attack:
+      attack_ = val;
+      env.attack(val / 2.0f);
+      env2.attack(val / 2.0f);
+      break;
+    case decay:
+      decay1 = constrain(val, 0, 100);
+      break;
+    case djFilter:
+      if(val < 63)  // LP
+      {
+        mixL.gain(0, 1.0f);
+        mixL.gain(1, 0.0f);
+        mixL.gain(2, 0.0f);
+
+        mixR.gain(0, 1.0f);
+        mixR.gain(1, 0.0f);
+        mixR.gain(2, 0.0f);
+
+        filtL.frequency(filterTable[(val * 2) + 3]);
+        filtR.frequency(filterTable[(val * 2) + 3]);
+      }
+      else if(val > 63) // HP
+      {
+        mixL.gain(0, 0.0f);
+        mixL.gain(1, 0.0f);
+        mixL.gain(2, 1.0f);
+
+        mixR.gain(0, 0.0f);
+        mixR.gain(1, 0.0f);
+        mixR.gain(2, 1.0f);
+        filtL.frequency(filterTable[(val - 64) * 2]);
+        filtR.frequency(filterTable[(val - 64) * 2]);
+      }
+      else // val == 63 bypass
+      {
+        mixL.gain(0, 0.0f);
+        mixL.gain(1, 1.0f);
+        mixL.gain(2, 0.0f);
+        mixR.gain(0, 0.0f);
+        mixR.gain(1, 1.0f);
+        mixR.gain(2, 0.0f);
+      }
+      break;
+    case reload__: // el sample pool ha recargado un slot: se vuelve a leer en el próximo setSample
+      ready = false;
+      clock.prepare(val);
+      break;
+    case tempo__:
+      warp.tempo(tempo);   // val no lleva decimales
+      break;
+    case update__:
+      if(warping) clock.tic(val);
+      break;
+  }
+}
+
+// modos WARP: la nota pone el loop en INIT y desde ahí sigue a la canción. DECAY, sobre el loop entero; al 100 %, hasta el stop
+FLASHMEM void loopPlayer::warpNote(uint8_t MIDIvel)
+{
+  if(!ready) return;
+  const bool hold = decay1 >= 100;
+  // ya suena sin fin: la envolvente se queda abierta y el cambio de sitio lo funde warp
+  const bool open = hold && warping && warp.isPlaying() && env.isSustain() && !env.isSilent();
+  if(!open)
+  {
+    wave.stop();
+    // casi apagado (una nota por vuelta): empieza de cero. Si no, los 5 ms de fundido de la envolvente se comen el primer golpe
+    if(warping && (!warp.isPlaying() || env.getGain() < 0.05f))
+    {
+      warp.stop();
+      env.close();
+      env2.close();
+    }
+    env.noteOn();   // antes que sustain() y que el loop: con la envolvente apagada, warp se para
+    env2.noteOn();
+    env.sustain(hold ? 1.0f : 0.0f);
+    env2.sustain(hold ? 1.0f : 0.0f);
+    amp.gain(1.0f);   // la velocity la lleva warp: sin saltos
+    amp2.gain(1.0f);
+  }
+  warping = true;
+  const bool anew = clock.noteOn(poolSlot, (float)initSlice / totalSlices, volumeTable[MIDIvel & 127]);
+  if(open)
+  {
+    if(anew && attack_ > 0) { env.noteOn(); env2.noteOn(); }
+    return;
+  }
+  // como en los slices, pero sobre lo que dura el loop
+  const float loop_ms = clock.getBeats() * 60000.0f / tempo;
+  const float t = decay1 > 50 ? (decay1 - 50) / 50.0f * 0.90f : 0.0f;
+  const float hold_ms = hold ? 0.0f : loop_ms * t;
+  const float decay_ms = hold ? 0.0f : (decay1 > 50 ? loop_ms * (1.0f - t) : loop_ms * decay1 / 50.0f);
+  env.hold(hold_ms);
+  env2.hold(hold_ms);
+  env.decay(decay_ms);
+  env2.decay(decay_ms);
+}
+
+// un slice después de un WARP
+FLASHMEM void loopPlayer::leaveWarp()
+{
+  warping = false;
+  warp.stop();
+  env.sustain(0.0f);
+  env2.sustain(0.0f);
 }
 
 FLASHMEM modData2 loopPlayer::defParamSet(uint8_t track, uint8_t param)
@@ -5700,22 +6027,13 @@ class WarpLoop final : public SynthVoice
     AudioAmplifier ampL, ampR;   // cada salida como un stream
     AudioConnection cordL, cordR;
 
-    // los golpes de cada slot, buscados al cargarlo (se lee el sample entero: no puede ser en el noteOn). PSRAM
-    struct Hits { uint32_t at[LoopCore::HITS]; };
-    Hits* hits;
-    uint8_t counts[16] = {};
-    uint8_t slot = 0, playing = 255;   // el elegido (puede estar vacío) y el que está puesto
-    uint8_t length_ = 0, start_ = 0, warp_ = LoopCore::BEATS, cutoff_ = 127, res_ = 0;
-    uint8_t lastTic = 0;               // 0: el siguiente tic toma la posición de la que parte
-    float beats = 4.0f, target = 0.0f;
-    float off = 0.0f;                  // lo que le faltaba al loop para estar donde pide la nota
+    uint8_t slot = 0;                  // el elegido (puede estar vacío)
+    uint8_t start_ = 0, warp_ = LoopCore::BEATS, cutoff_ = 127, res_ = 0;
 
-    void prepare(uint8_t s);
-    void putSample(uint8_t s);
-    void tic(uint8_t val);
     void setFilter();
 
   public:
+    LoopClock clock;
     static const uint8_t HOLD = 127;     // DECAY al máximo: suena hasta el stop o el mute
     static const uint8_t LENGTHS = 8;    // AUTO, 1, 2, 4... 64 negras. Se guarda en los proyectos: los nuevos, al final
     static const uint8_t STARTS = 64;    // posiciones de START en el loop
@@ -5748,9 +6066,6 @@ class WarpLoop final : public SynthVoice
     // para la pantalla
     bool tonesFull() const { return warp_ == LoopCore::TONES && !wave.hasTones(); }
     void printLength(char* buffer, uint8_t val) const;
-    uint8_t hitCount(uint8_t s) const { return counts[s & 15]; }
-    float hitPlace(uint8_t s, uint8_t i) { const uint32_t n = myPool.getSamples(s & 15); return n ? (float)hits[s & 15].at[i] / n : 0.0f; }
-    float place() const { const float p = wave.position() / beats; return p < 1.0f ? p : 0.0f; }
 
     uint8_t getConstModParams() const override { return 0b11001000; } // PITCH, CUTOFF, RES
     modData2 defParamSet(uint8_t track, uint8_t param);
@@ -5759,45 +6074,15 @@ class WarpLoop final : public SynthVoice
     uint16_t getInfo() const override { return IS_DEVICE | NEEDS_NOTES | IS_STEREO | IS_PSRAM_SAMPLER | NO_SCOPE | NEEDS_TEMPO | NEEDS_UPDATE; }
 };
 
-FLASHMEM WarpLoop::WarpLoop() : cordL(wave, 0, ampL, 0), cordR(wave, 1, ampR, 0)
+FLASHMEM WarpLoop::WarpLoop() : cordL(wave, 0, ampL, 0), cordR(wave, 1, ampR, 0), clock(wave, myPool)
 {
-  hits = (Hits*)extmem_malloc(16 * sizeof(Hits));   // sin memoria, BEATS no corta
   wave.mode(warp_);
-  wave.tempo(tempo);
 }
 
 FLASHMEM WarpLoop::~WarpLoop()
 {
   DEVICE_DESTRUCTOR;
   wave.stop();
-  if(hits) extmem_free(hits);
-}
-
-// slot recién cargado o vaciado
-FLASHMEM void WarpLoop::prepare(uint8_t s)
-{
-  if(s > 15) return;
-  if(s == playing) { wave.stop(); playing = 255; }
-  counts[s] = 0;
-  if(!hits || !myPool.isSlotLoaded(s)) return;
-  for(uint8_t i = 0; i < 16; i++)   // el mismo sample en otro slot
-  {
-    if(i == s || counts[i] == 0 || myPool.getBuffer(i) != myPool.getBuffer(s)) continue;
-    hits[s] = hits[i];
-    counts[s] = counts[i];
-    return;
-  }
-  counts[s] = LoopCore::findHits(myPool.getBuffer(s), myPool.getSamples(s), myPool.getChannels(s), hits[s].at);
-}
-
-// el sample elegido, en la siguiente nota: hasta entonces sigue el que suena
-FLASHMEM void WarpLoop::putSample(uint8_t s)
-{
-  playing = s;
-  const uint32_t frames = myPool.getSamples(s);
-  // AUTO: con el tempo de ahora, y no cambia hasta el siguiente sample
-  beats = length_ ? (float)(1 << (length_ - 1)) : LoopCore::guessBeats(frames, tempo);
-  wave.source(myPool.getBuffer(s), frames, myPool.getChannels(s), beats, hits ? hits[s].at : nullptr, counts[s]);
 }
 
 FLASHMEM void WarpLoop::noteOn(uint8_t MIDInote, uint8_t MIDIvel, bool slide)
@@ -5806,32 +6091,7 @@ FLASHMEM void WarpLoop::noteOn(uint8_t MIDInote, uint8_t MIDIvel, bool slide)
   (void)slide;
   const uint8_t s = myPool.selectSlot(slot);
   if(!myPool.isSlotLoaded(s)) { wave.fadeOut(15.0f); return; }
-  if(s != playing) putSample(s);
-  wave.tempo(tempo);
-  const float from = start_ * beats / STARTS;
-  off = from - wave.position();
-  if(off > beats * 0.5f) off -= beats;
-  else if(off < beats * -0.5f) off += beats;
-  if(wave.noteOn(from, volumeTable[MIDIvel & 127])) off = 0.0f;   // empieza de nuevo, justo ahí
-  lastTic = 0;
-}
-
-// 24 por negra: el loop sigue a la canción también con reloj externo
-FLASHMEM void WarpLoop::tic(uint8_t val)
-{
-  if(!wave.isPlaying()) { lastTic = 0; return; }
-  const uint8_t passed = (val + 72 - lastTic) % 72;
-  wave.tempo(tempo);
-  if(lastTic == 0 || passed == 0 || passed > 6)   // la nota pudo caer entre dos tics: se mide desde ella
-  {
-    target = wave.position() + off;
-    off = 0.0f;
-    if(target < 0.0f) target += beats;
-  }
-  else target += passed * (1.0f / 24.0f);
-  while(target >= beats) target -= beats;
-  lastTic = val;
-  wave.sync(target);
+  clock.noteOn(s, start_ * (1.0f / STARTS), volumeTable[MIDIvel & 127]);
 }
 
 FLASHMEM void WarpLoop::setFilter()
@@ -5854,12 +6114,7 @@ FLASHMEM void WarpLoop::setParam(uint8_t param, uint8_t val)
       wave.mode(val);
       break;
     case setLength:
-      if(val == length_ || val >= LENGTHS) break;
-      length_ = val;
-      if(playing > 15) break;
-      beats = val ? (float)(1 << (val - 1)) : LoopCore::guessBeats(myPool.getSamples(playing), tempo);
-      wave.setBeats(beats);
-      lastTic = 0;
+      if(val < LENGTHS) clock.setLength(val);
       break;
     case setPitch:
       wave.pitch(pitch[60 - OCTAVE + (val > 2 * OCTAVE ? 2 * OCTAVE : val)]);
@@ -5882,19 +6137,19 @@ FLASHMEM void WarpLoop::setParam(uint8_t param, uint8_t val)
       wave.tempo(tempo);   // val no lleva decimales
       break;
     case update__:
-      tic(val);
+      clock.tic(val);
       break;
     case reload__:
-      prepare(val);
+      clock.prepare(val);
       break;
   }
 }
 
 FLASHMEM void WarpLoop::printLength(char* buffer, uint8_t val) const
 {
-  const int n = val ? 1 << (val - 1) : (int)beats;
+  const int n = val ? 1 << (val - 1) : (int)clock.getBeats();
   const char* const prefix = val ? "" : "AUTO ";
-  if(val == 0 && playing > 15) strcpy(buffer, "AUTO");
+  if(val == 0 && !clock.hasSample()) strcpy(buffer, "AUTO");
   else if(n < 4) sprintf(buffer, "%s%d/4", prefix, n);
   else sprintf(buffer, "%s%d BAR", prefix, n / 4);
 }

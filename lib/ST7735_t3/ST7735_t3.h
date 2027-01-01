@@ -287,6 +287,7 @@ class ST7735_t3 : public Print
     void setFont(const GFXfont *f = NULL);
 	void setFontAdafruit(void) { setFont(); }
 	void drawFontChar(unsigned int c);
+	void drawFontBlend(const uint8_t *data, uint32_t bitoffset, int32_t x0, int32_t y0, uint32_t width, uint32_t height);
 	void drawGFXFontChar(unsigned int c);
 
     void getTextBounds(const uint8_t *buffer, uint16_t len, int16_t x, int16_t y,

@@ -1,5 +1,6 @@
 /* Loop player in time with the song, for the Ark's LOOP device: LoopCore as an audio object, with its
  * envelope and its filter. Output 0 is left, 1 is right. It does nothing while it is silent.
+ * With inputs (thru), what comes in goes on untouched while no loop sounds: the Slicer has it after its player.
  */
 
 #ifndef synth_loop_h_
@@ -7,13 +8,15 @@
 
 #include <Arduino.h>
 #include <AudioStream.h>
+#include "effect_expenvelope.h"
 #include "loop_core.h"
 
 class AudioSynthLoop : public AudioStream
 {
 public:
-	AudioSynthLoop(void) : AudioStream(0, NULL) {}
-	~AudioSynthLoop() { AUDIOSTREAM_DESCTRUCTOR; }
+	AudioSynthLoop(bool thru = false) : AudioStream(thru ? 2 : 0, inputQueueArray) {}
+	~AudioSynthLoop() { AUDIOSTREAM_DESCTRUCTOR; SAFE_RELEASE_INPUTS(); }
+	void stopWhenSilent(AudioEffectExpEnvelope *e) { after = e; }   // the envelope that follows it, if there is one
 
 	void source(const int16_t *data, uint32_t frames, uint8_t channels, float beats, const uint32_t *hits, uint8_t count);
 	void setBeats(float beats);
@@ -35,6 +38,8 @@ public:
 	virtual void update(void);
 
 private:
+	audio_block_t *inputQueueArray[2] = {};
+	AudioEffectExpEnvelope *after = nullptr;
 	LoopCore core;
 	volatile bool on = false;
 	bool filtering = false;

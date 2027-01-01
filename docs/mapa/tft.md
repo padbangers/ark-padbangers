@@ -17,6 +17,9 @@ Cada fotograma se dibuja **entero** en un framebuffer en RAM: `printHeader` borr
 | Constantes de sitio: `HEADER_H` (17), `HEADER_TEXT_Y`, `DISPLAY_OFFSET` (17, en `tukraEnums.h`); `setOrigin(0, 2)` deja 2 filas arriba para la barra de progreso | `tft.h`, `tukraEnums.h` |
 | Temas: `struct UiTheme` y tabla `uiThemes[]` (PROGMEM); `applyUiTheme` copia el tema a las variables de color globales (`UiHeader`, `UiCell`, `Green`, `Red`…) | `hardware.h` |
 | Negrita del tema: `uiBold` (EEPROM, bit 7 del byte del tema); macros `HEADER_FONT`, `PARAM_FONT`, `MOD_SMALL_FONT` | `eepromManager.h`, `tft.h` |
+| SELECT DEVICE y SELECT FX: pestañas por categoría, favoritos (EEPROM 272-283, bits invertidos) y encoders (`pickInput`, `pickHeader`, `printSelectDevice`). `uiSelect` sigue siendo la posición en `deviceList` / `devFxList` | `devicePicker.h` |
+| Tema Padbangers: `uiPad` (lo pone `applyUiTheme`) elige sus formas en cada pantalla: `printPadHeader`, `drawPadTile`, `drawPadBar`, `drawPadParam`, `printCirclePage`; colores propios `PAD_FILL`, `PAD_STEP`, `PAD_PLAY`, `PAD_LOCKED`. Los demás temas no pasan por ahí y se ven igual | `hardware.h`, `tft.h` |
+| Fuentes del tema Padbangers: `Roboto_8` a `Roboto_12` y sus `_Bold`, 4 bpp. `ArkTft::setFont` cambia cada `Arial` por la suya; las letras se mezclan con el framebuffer en `drawFontBlend`. Las genera `scripts/make_roboto_font.py` | `hardware.h`, `lib/ST7735_t3/` |
 | Fuentes: `Arial_8` a `Arial_12` y sus `_Bold` | `src/st7735_t3_font_Arial.c`, `lib/ST7735_t3/st7735_t3_font_ArialBold.c` |
 | AUTO del osciloscopio (click del encoder de abajo a la izquierda): `scopeStartAuto`, `scopeAutoMeasure`, `scopeAutoCheck`, `scopeAutoApply`; mientras está encendido sigue la señal: `scopeFollowCheck`, `scopeMisfit` | `scopeUI.h` |
 | Lista genérica de menús: `displayMenu`, líneas con `drawMenuLineIcon`, `drawMenuGridIcon`, título con `printMenuHeader`, `drawMenuTitleFolder`/`Gear` | `tft.h` |
@@ -62,7 +65,9 @@ Cada fotograma se dibuja **entero** en un framebuffer en RAM: `printHeader` borr
 - **`pat` está en PSRAM**: leer muchos steps por fotograma es lento y echa de la caché al secuenciador. Cachear en RAM, como hace `refreshPlockStrips`.
 - **Primitivas baratas**: `drawFastHLine`/`drawFastVLine` en vez de `drawLine`. Para círculos pequeños, un `fillRect` y quitar las esquinas en vez de `drawCircle`/`fillCircle`. `fillRoundRect` solo si el tamaño lo justifica.
 - **Texto**: `sprintf` con `float` en cada fotograma cuesta. Usar los formateadores existentes y tablas (`lineal100`, `decayTable`…).
-- **Colores**: siempre las variables del tema, no valores hex sueltos. Si no, el tema oscuro o el de daltónicos sale mal. Un color nuevo de UI va a `struct UiTheme`, a los 4 temas de `uiThemes[]` y a `applyUiTheme`.
+- **Colores**: siempre las variables del tema, no valores hex sueltos. Si no, el tema oscuro o el de daltónicos sale mal. Un color nuevo de UI va a `struct UiTheme`, a todos los temas de `uiThemes[]` y a `applyUiTheme`.
+- **Posición de un tema**: `uiThemes[]` se guarda por su posición en la EEPROM (`UI_THEME_PADBANGERS` = 6). Los nuevos, al final.
+- **`%f`, `atof`, `strtod`**: traen varios KB a RAM1.
 - **Fuentes nuevas**: sus `_data[]` e `_index[]` tienen que llevar PROGMEM, como las demás. Si no, ocupan RAM1. Comprobar con `arm-none-eabi-nm -S` sobre `firmware.elf` que no quede ninguna en 0x2000xxxx.
 - **Funciones de pintado en `FLASHMEM`**: no son código caliente.
 - **Diálogo con DMA en curso**: antes de pintar fuera del fotograma normal, `tft.waitUpdateAsyncComplete()`.

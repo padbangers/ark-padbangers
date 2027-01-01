@@ -87,6 +87,9 @@ SynthVoice *wavesFx[MAX_TRACKS] = {NULL};
 constexpr uint8_t NO_LIVE_VALUE = 255;
 uint8_t liveParam[MAX_TRACKS][16] = {{0}};
 
+void genSeqEnd(uint8_t t); // genSeq.h
+void genModeTurned(uint8_t t, uint8_t scene, uint8_t before);
+
 // manda un parámetro al device (p 0-7) o al fx (p 8-11) y lo apunta en liveParam;
 // todo setParam de parámetros de pot pasa por aquí
 inline void sendParam(uint8_t t, uint8_t p, uint8_t val)
@@ -863,18 +866,34 @@ PROGMEM const uint8_t devFxMaxVar[MAX_DEV_FX_2][4] = {
     {127,       127,        127,        1},
 };
 
+// GENSEQ, by its flags: ENVELOPE has only the first. Not by chan[].device: while a device is replaced, that is already the new one
+inline bool isGenSeq(uint8_t t) { return (deviceInfo[t] & (HAS_LOOP_PAGE | NEEDS_OUT_NUMBER)) == (HAS_LOOP_PAGE | NEEDS_OUT_NUMBER); }
+
+// GENSEQ in TURING has other knobs in the same places, and no third page. By the MODE of the scene, not by a P-lock or a modulation
+FLASHMEM bool genTuring(uint8_t track) { return isGenSeq(track) && chan[track].scn[selScene].deviceParams[GenSeq::mode] == GenCore::TURING; }
+FLASHMEM uint8_t genMaxVar(uint8_t track, uint8_t param, uint8_t most)
+{
+    if(!genTuring(track)) return most;
+    return param == GenSeq::turingRange ? GenSeq::fxMax(GenSeq::range) : param == GenSeq::turingOctave ? GenSeq::fxMax(GenSeq::octave)
+        : param == GenSeq::length ? GenCore::TURING_STEPS - 1 : most;
+}
+// ENVELOPE and GENSEQ: a third page without an FX
+FLASHMEM bool loopPage(uint8_t track) { return (deviceInfo[track] & HAS_LOOP_PAGE) && !genTuring(track); }
+
 // Name and max value of an FX parameter of a track: from the tables above, except for a
 // meta FX, whose preset defines them. Same idea as devParamName/devMaxVar for devices.
 // (checkProjectIntegrity and the old loaders still read devFxMaxVar: they run before the
 // FX exist; the meta FX clamps values above its max by itself.)
 inline const char* fxParamName(uint8_t track, uint8_t param)
 {
+    if(isGenSeq(track)) return genTuring(track) ? " " : GenSeq::fxName(param);
     if(deviceInfo[track] & HAS_LOOP_PAGE) return param == 0 ? "LOOP" : " ";
     return devFxParamName[chan[track].devFx][param];
 }
 
 inline uint8_t fxMaxVar(uint8_t track, uint8_t param)
 {
+    if(isGenSeq(track)) return genTuring(track) ? 0 : GenSeq::fxMax(param);
     if(deviceInfo[track] & HAS_LOOP_PAGE) return param == 0 ? EnvCore::MODES - 1 : 0;
     return devFxMaxVar[chan[track].devFx][param];
 }
@@ -922,6 +941,7 @@ enum devices
     // chocar nunca con los oficiales. El número se guarda en los proyectos: no se cambia. Ver deviceRow()
     TEXTURE_SYNTH = 250,
     LOOP_PLAYER = 249,
+    GENSEQ = 248,
 };
 
 PROGMEM const uint8_t deviceList[] = { // orden de la lista de devices! (agrupados por categoría, ver deviceMeta)
@@ -932,6 +952,7 @@ PROGMEM const uint8_t deviceList[] = { // orden de la lista de devices! (agrupad
     CV_RECORDER,
     LFO_DEVICE,
     VOCT,
+    GENSEQ,
 
     // DRUM VOICES
     KICK_DRUM,
@@ -982,7 +1003,7 @@ PROGMEM const uint8_t deviceList[] = { // orden de la lista de devices! (agrupad
 
 // categorías de la lista de devices, en el orden de deviceList
 // (USER son los patches del usuario: META VOICE y META FX). Las tres últimas son de los FX, en el orden de devFxList
-enum deviceCategory : uint8_t { CAT_CV, CAT_DRUM, CAT_SYNTH, CAT_PHYS, CAT_SAMPLE, CAT_OSC, CAT_MIDI, CAT_USER,
+enum deviceCategory : uint8_t { CAT_CV, CAT_DRUM, CAT_MIDI, CAT_OSC, CAT_PHYS, CAT_SAMPLE, CAT_SYNTH, CAT_USER,   // the order of the tabs in devicePicker.h
     CAT_COLOR, CAT_DYNAMICS, CAT_SPACE, CAT_NONE = 255 };
 
 // Lo que enseña la ficha de SELECT DEVICE de cada device: categoría, RAM y CPU, y si es polifónico o estéreo
@@ -1004,6 +1025,8 @@ DeviceMeta deviceMeta(uint8_t dev)
         case CV_RECORDER:           return {CAT_CV, 0, 0, 0};                       //    136 B  +0
         case LFO_DEVICE:            return {CAT_CV, 0, 0, 0};                       //    132 B  +0
         case VOCT:                  return {CAT_CV, 0, 0, 0};                       //    400 B  +0,2
+
+        case GENSEQ:                return {CAT_CV, 0, 0, 0};                       //    sin medir
 
         case KICK_DRUM:             return {CAT_DRUM, 1, 1, 0};                     //  1.396 B  +1,3
         case KICK_SYNTH_PLAITS:     return {CAT_DRUM, 0, 3, 0};                     //    260 B  +9,1
@@ -1080,7 +1103,7 @@ DeviceMeta fxMeta(uint8_t fx)
 
 constexpr uint8_t OFFICIAL_DEVICES = FM_SYNTH + 1; // el último oficial del enum + 1
 constexpr uint8_t FIRST_OWN_DEVICE = 250;          // los propios van desde aquí hacia abajo
-constexpr uint8_t OWN_DEVICES = 2;
+constexpr uint8_t OWN_DEVICES = 3;
 const uint8_t MAX_DEVICES_2 = OFFICIAL_DEVICES + OWN_DEVICES; // tamaño de las tablas
 
 // Fila de un device en las tablas deviceName, deviceNameLowercase, deviceParamName y deviceMaxVar: los
@@ -1094,7 +1117,7 @@ constexpr uint8_t deviceRow(uint8_t dev)
 }
 static_assert(OFFICIAL_DEVICES <= FIRST_OWN_DEVICE - OWN_DEVICES + 1, "los devices oficiales han llegado a los propios");
 static_assert(deviceRow(FM_SYNTH) == FM_SYNTH && deviceRow(TEXTURE_SYNTH) == OFFICIAL_DEVICES
-    && deviceRow(LOOP_PLAYER) == OFFICIAL_DEVICES + 1
+    && deviceRow(LOOP_PLAYER) == OFFICIAL_DEVICES + 1 && deviceRow(GENSEQ) == OFFICIAL_DEVICES + 2
     && deviceRow(OFFICIAL_DEVICES) == NO_DEVICE && deviceRow(FIRST_OWN_DEVICE - OWN_DEVICES) == NO_DEVICE
     && deviceRow(255) == NO_DEVICE, "deviceRow");
 
@@ -1141,6 +1164,7 @@ const char deviceName[MAX_DEVICES_2][14] ={
     "FOMO",
     "TEXTURE",      // propios: desde aquí, en el orden 250, 249...
     "LOOP",
+    "GENSEQ",
 };
 
 PROGMEM const char deviceNameLowercase[MAX_DEVICES_2][14] ={
@@ -1182,6 +1206,7 @@ PROGMEM const char deviceNameLowercase[MAX_DEVICES_2][14] ={
     "FoMo",
     "Texture",
     "Loop",
+    "GenSeq",
 };
 
 PROGMEM const char deviceParamName[MAX_DEVICES_2][8][10] =
@@ -1261,6 +1286,8 @@ PROGMEM const char deviceParamName[MAX_DEVICES_2][8][10] =
     {"MODE", "X", "Y", "LP.BP.HP", "ATTACK", "DECAY", "CUTOFF", "RES"},
     // LOOP_PLAYER (249)
     {"SAMPLE", "WARP", "LENGTH", "PITCH", "START", "DECAY", "CUTOFF", "RES"},
+    // GENSEQ (248): en TURING son otros (devParamName)
+    {"MODE", "PATTERN", "DENSITY", "LENGTH", "RANDOM", "SPEED", "SCALE", "OUTPUT"},
 };
 
 PROGMEM const uint8_t deviceMaxVar[MAX_DEVICES_2][8] =
@@ -1310,7 +1337,7 @@ PROGMEM const uint8_t deviceMaxVar[MAX_DEVICES_2][8] =
     {10,       3,        127,        24,       127,     3,      127,      3},
 // SLICER LOOP PLAYER
 // {"SAMPLE", "SLICES", "INIT", "MODE", "ATTACK", "DECAY", "PITCH", "FILTER"},  
-    {15,       127,      127,     4,        100,     100,     127,     126},
+    {15,       127,      127,     7,        100,     100,     127,     126}, // MODE 5..7: WARP
 // ENVELOPE
 // {"Attack", "Decay", "Sustain",  "Release", "Amplitude", offset, lin/exp,  delay},
     {127,       127,        127,       127,        127,      126,     127,        127},
@@ -1377,14 +1404,24 @@ PROGMEM const uint8_t deviceMaxVar[MAX_DEVICES_2][8] =
 // LOOP_PLAYER (249)
 // {"SAMPLE", "WARP", "LENGTH", "PITCH", "START", "DECAY", "CUTOFF", "RES"},
     {15, LoopCore::MODES - 1, WarpLoop::LENGTHS - 1, 2 * WarpLoop::OCTAVE, WarpLoop::STARTS - 1, 127, 127, 127},
+// GENSEQ (248)
+// {"MODE", "PATTERN", "DENSITY", "LENGTH", "RANDOM", "SPEED", "SCALE", "OUTPUT"},
+    {GenCore::MODES - 1, 127, GenCore::STEPS, GenCore::STEPS - 1, 127, GenCore::SPEEDS - 1, GenSeq::FIRST + MAX_SCALES, MAX_TRACKS},
 };
 
+static_assert((int)GenSeq::out == (int)CvRecorder::out, "OUT: moveTrack y cvRecorder.h");
 PROGMEM const char samplePlayerEndName[] = "END"; // START del SD SAMPLER en reverse
 
-// The device parameter of a place on the two pages (0-7). Only the CV Recorder has another order on the screen than in
-// the projects: REC, MODE, CV IN, GATE IN / SMOOTH, CC RANGE, MIDI OUT, OUT
+// The device parameter of a place on the two pages (0-7). The CV Recorder has another order on the screen than in
+// the projects: REC, MODE, CV IN, GATE IN / SMOOTH, CC RANGE, MIDI OUT, OUT. And GENSEQ in TURING: MODE, LOCK, RANGE, LENGTH /
+// OCTAVE, SCALE, SPEED, OUTPUT
 PROGMEM const uint8_t cvRecorderPage[8] = {6, 5, 0, 4, 1, 2, 3, 7};
-inline uint8_t devPageParam(uint8_t track, uint8_t place) { return chan[track].device == CV_RECORDER ? cvRecorderPage[place & 7] : place; }
+PROGMEM const uint8_t turingPage[8] = {GenSeq::mode, GenSeq::chance, GenSeq::turingRange, GenSeq::length, GenSeq::turingOctave, GenSeq::scale, GenSeq::speed, GenSeq::out};
+inline uint8_t devPageParam(uint8_t track, uint8_t place)
+{
+    if(chan[track].device == CV_RECORDER) return cvRecorderPage[place & 7];
+    return chan[track].device == GENSEQ && genTuring(track) ? turingPage[place & 7] : place;
+}
 
 // Name and max value of a device parameter of a track. Use these instead of reading the tables
 // directly. (checkProjectIntegrity and the old loaders still read deviceMaxVar: they run before
@@ -1394,12 +1431,19 @@ inline const char* devParamName(uint8_t track, uint8_t param)
     // SD SAMPLER en reverse: START marca dónde acaba (suena del final del sample a START)
     if (chan[track].device == SAMPLE_PLAYER && param == samplePlayer::setStart
         && trkScn[track][samplePlayer::setMode] >= samplePlayer::REVERSE) return samplePlayerEndName;
+    if (chan[track].device == GENSEQ && genTuring(track))
+    {
+        if(param == GenSeq::chance) return "LOCK";
+        if(param == GenSeq::turingRange) return "RANGE";
+        if(param == GenSeq::turingOctave) return "OCTAVE";
+    }
     return deviceParamName[deviceRow(chan[track].device)][param];
 }
 
 inline uint8_t devMaxVar(uint8_t track, uint8_t param)
 {
-    return deviceMaxVar[deviceRow(chan[track].device)][param];
+    const uint8_t most = deviceMaxVar[deviceRow(chan[track].device)][param];
+    return chan[track].device == GENSEQ ? genMaxVar(track, param, most) : most;
 }
 
 // máximo real de cualquier parámetro de modulación de una pista: device y fx según lo que tenga cargado,
@@ -1442,6 +1486,7 @@ void setDefParams(uint8_t track_)
 
 // ENVELOPE: LOOP se guarda en fxParams[0], con LOOP_MARK en fxParams[1]. Sin la marca es lo que dejó un FX anterior
 // (ninguno pasa de 127), no un LOOP: se pone a OFF, sin su modulación ni sus plocks
+// GENSEQ guarda ahí, sin marca, RANGE, OCTAVE y GATE; en TURING, PATTERN, DENSITY y GATE de STEP (genModeTurned)
 constexpr uint8_t LOOP_MARK = 0xA5;
 void clearDevFxLanes(uint8_t t); // modLanes.h
 
@@ -1449,7 +1494,27 @@ FLASHMEM
 void initLoopPage(uint8_t track_, bool isNew)
 {
     bool marked = false;
-    for(int s = 0; s < MAX_SCENES; s++)
+    if(chan[track_].device == GENSEQ)   // siempre los ha guardado él: solo hay que comprobar el máximo
+    {
+        const uint8_t pattern = (micros() * 2654435761u) >> 25;     // 0 a 127: cada GENSEQ nuevo empieza con otro loop
+        for(int s = 0; s < MAX_SCENES; s++)
+        {
+            uint8_t* v = chan[track_].scn[s].fxParams;
+            const bool turing = chan[track_].scn[s].deviceParams[GenSeq::mode] == GenCore::TURING;
+            if(isNew)
+            {
+                v[GenSeq::range] = pattern;
+                v[GenSeq::octave] = 10;
+                v[GenSeq::gate] = 50;
+            }
+            v[GenSeq::range] = min(v[GenSeq::range], turing ? (uint8_t)127 : GenSeq::fxMax(GenSeq::range));
+            v[GenSeq::octave] = min(v[GenSeq::octave], turing ? GenCore::STEPS : GenSeq::fxMax(GenSeq::octave));
+            v[GenSeq::gate] = min(v[GenSeq::gate], GenSeq::fxMax(GenSeq::gate));
+            v[3] = 0;
+        }
+        marked = !isNew;
+    }
+    else for(int s = 0; s < MAX_SCENES; s++)
     {
         uint8_t* p = chan[track_].scn[s].fxParams;
         if(isNew || p[1] != LOOP_MARK)
@@ -1768,6 +1833,7 @@ void deviceConstructor(uint8_t track_, bool isNew, bool fxIsNew = false)
     Serial.println("Destruyendo fx + device");
     #endif
 
+    genSeqEnd(track_);  // la nota que GENSEQ haya mandado a otra pista
     if (NULL != wavesFx[track_]) {
         delete wavesFx[track_];
         wavesFx[track_] = NULL;
@@ -1941,6 +2007,9 @@ void deviceConstructor(uint8_t track_, bool isNew, bool fxIsNew = false)
             }
             else
             waves[track_] = new WarpLoop;
+            break;
+        case GENSEQ:
+            waves[track_] = new GenSeq;
             break;
             
         
@@ -2208,6 +2277,7 @@ void deviceConstructor(uint8_t track_, bool isNew, bool fxIsNew = false)
                     #endif
 
                     slicer->myPool.loadSample(i, chan[track_].samples[i]);
+                    slicer->setParam(SynthVoice::reload__, i); // busca los golpes
                 }
             }
             else if(chan[track_].device == GRANULAR_SYNTH || chan[track_].device == POLY_GRAINS)
@@ -2268,7 +2338,7 @@ void releaseSdPlayers()
 }
 
 // stop y mute: el SD SAMPLER en one shot sigue sonando hasta el final del sample (su noteOff no hace nada),
-// así que se para con un fundido corto. TEXTURE en HOLD, LOOP y ENVELOPE en FREE, igual. tracks: máscara de pistas (stop: todas; mute: las que acaban de entrar)
+// así que se para con un fundido corto. TEXTURE en HOLD, LOOP, el Slicer en WARP y ENVELOPE en FREE, igual. tracks: máscara de pistas (stop: todas; mute: las que acaban de entrar)
 FLASHMEM
 void stopSdOneShots(uint16_t tracks)
 {
@@ -2278,6 +2348,7 @@ void stopSdOneShots(uint16_t tracks)
         if(chan[t].device == SAMPLE_PLAYER) static_cast<samplePlayer*>(waves[t])->stopOneShot();
         else if(chan[t].device == TEXTURE_SYNTH) static_cast<TextureSynth*>(waves[t])->stopHold();
         else if(chan[t].device == LOOP_PLAYER) static_cast<WarpLoop*>(waves[t])->stopLoop();
+        else if(chan[t].device == SLICER) static_cast<loopPlayer*>(waves[t])->stopLoop();
         else if(chan[t].device == ENVELOPE) static_cast<Envelope*>(waves[t])->stopLoop();
     }
 }
@@ -2290,6 +2361,7 @@ void moveTrack(uint8_t t, bool up)
     {
         // añadir aqui un stop() para los modLane
         int8_t tempT = t + (up * 2) - 1; // track q va a ser reemplazado por t
+        for(uint8_t i = 0; i < MAX_TRACKS; i++) genSeqEnd(i);
         tukraTrack tempTrack;
         
         restoreLaneParams(/* getActPatt(t), */ t);
@@ -2463,8 +2535,8 @@ void moveTrack(uint8_t t, bool up)
                 }
                 updateScene(TRKSCN_DEV_1 + LfoDev::param_::chan, trk);
             }
-            // OUT of the CV Recorder: 0 = EXT, track + 1
-            if(chan[trk].device == CV_RECORDER)
+            // OUT of the CV Recorder and of GENSEQ, the same place: 0 = EXT, track + 1
+            if(chan[trk].device == CV_RECORDER || chan[trk].device == GENSEQ)
             {
                 for(int s = 0; s < MAX_SCENES; s++)
                 {
@@ -2479,7 +2551,7 @@ void moveTrack(uint8_t t, bool up)
             uint8_t trackParam = NO_PARAM;
             uint8_t first = 0;  // value of track 1
             if(chan[trk].device == LFO_DEVICE) trackParam = DEV_1_PARAM + LfoDev::param_::chan;
-            else if(chan[trk].device == CV_RECORDER) { trackParam = DEV_1_PARAM + CvRecorder::param_::out; first = 1; }
+            else if(chan[trk].device == CV_RECORDER || chan[trk].device == GENSEQ) { trackParam = DEV_1_PARAM + CvRecorder::param_::out; first = 1; }
             uint8_t trackParamFx = NO_PARAM;
             if(chan[trk].devFx == SIDE_CHAIN) trackParamFx = DEV_FX_1_PARAM + SideChain::param_::setTrack_;
             else if(chan[trk].devFx == GATER) trackParamFx = DEV_FX_1_PARAM + Gater::param_::setTrack;

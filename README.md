@@ -5,8 +5,8 @@
 <p align="center"><img src="docs/images/padbangers/devices.webp" width="80%" alt="The two new devices on the ARK screen: LOOP and TEXTURE"></p>
 
 This is a fork of the [official ARK firmware](https://github.com/Befaco/Ark) **1.10** with long-press shortcuts
-on five buttons, favorite pages on the encoders, an AUTO function in the oscilloscope, a sample browser, two new
-devices, LOOP and TEXTURE, an ENVELOPE that can loop, and recording: loops as samples and CV into patterns. Everything else is the official 1.10 firmware, unchanged. It is **not** an official Befaco or
+on five buttons, favorite pages on the encoders, an AUTO function in the oscilloscope, a sample browser, three new
+devices, LOOP, TEXTURE and GENSEQ, WARP modes in the Slicer, an ENVELOPE that can loop, device lists with tabs and favorites, one more UI theme, and recording: loops as samples and CV into patterns. Everything else is the official 1.10 firmware, unchanged. It is **not** an official Befaco or
 Tesseract Modular release and is not supported by them.
 
 <p align="center"><img src="docs/images/padbangers/shortcuts.webp" width="80%" alt="Hold MIXER, PROJECT, TRACK, DEVICE or REC for half a second, with the page each one opens"></p>
@@ -23,8 +23,37 @@ Tesseract Modular release and is not supported by them.
 - It only counts when no other button is held. Any other button or encoder event while holding cancels it, so
   combinations such as CONFIG + TRACK stay as they were.
 - **Favorites** and **AUTO in the oscilloscope**: see below.
-- GLOBAL CONFIG › System Info and the start screen show **Firmware 1.10 PB4**. The version stored in the EEPROM and in presets
+- GLOBAL CONFIG › System Info and the start screen show **Firmware 1.10 PB5**. The version stored in the EEPROM and in presets
   stays 1.10, so projects and presets behave as with the official firmware.
+
+### Select Device and Select FX: tabs and favorites
+
+<p align="center"><img src="docs/images/padbangers/device-tabs.webp" width="80%" alt="Three tabs of SELECT DEVICE: CV, SAMPLE and SYNTH, with a tile per device"></p>
+
+Both lists are tiles now, one tab per category. Tabs and tiles are in alphabetical order.
+
+| | Left encoders | Right encoders |
+|---|---|---|
+| Turn | tile; past the last one it goes on to the next tab | tab |
+| Click | load | favorite on / off (asterisk) |
+
+- The first tab, FAVORITES, shows all favorites; they stay in their own tab too. It opens when the track is empty.
+- Favorites are stored in the module, not in the project. Devices and FX have their own.
+- No Device and No FX are no longer in the lists: **DEVICE CONFIG > Delete Device** and **Delete FX** do that, and ask first.
+- This changes the right encoders on these two pages: before, they did the same as the left ones.
+
+### UI Theme: Padbangers
+
+<p align="center"><img src="docs/images/padbangers/theme.webp" width="60%" alt="FoMo and the mixer in the Classic theme on the left and in the Padbangers theme on the right"></p>
+
+MENU > GLOBAL CONFIG > UI Theme has one more theme after Brighty. Keys and menus are the same, only the screens look different:
+
+- a narrow, smooth font, as tall as the one of the other themes or taller
+- every parameter in a tile with its name; turn or click it and the value takes the place of the name
+- red is what is selected, green is what plays, yellow is a P-lock, orange is modulation
+- white dots for the pages; the long one is the page you are on
+
+The other themes look as before. The official firmware does not know this theme and shows Classic instead.
 
 ### Favorites
 
@@ -93,7 +122,7 @@ The sample list can load several samples at once. There are two ways into it:
 <p align="center"><img src="docs/images/padbangers/texture-modes.webp" width="80%" alt="The eight modes of TEXTURE as waveforms"></p>
 
 A noise and texture generator with a multimode filter, inspired by the Befaco Noise Plethora (new code, none of its
-algorithms copied). It is in SELECT DEVICE, after FoMo.
+algorithms copied). It is in SELECT DEVICE, tab SYNTH.
 
 | Page | Encoders |
 |---|---|
@@ -142,6 +171,50 @@ an external clock. It is in SELECT DEVICE, with the sample players, and loads sa
   needs 0.1 s to change into TONES; until then BEATS plays. Below about 60 % of the loop's tempo, plucked sounds blur.
 - The official firmware does not know this device: it opens such a track empty. Do not save the project there.
 
+### Slicer: WARP
+
+MODE of the Slicer has three more values after REPEAT: **WARP REPITCH, WARP BEATS** and **WARP TONES**, the same three as in
+LOOP. The five modes before them sound as they always did.
+
+- One note starts the whole loop and it goes on in time with the project, instead of playing one slice.
+- SLICES and INIT set where the note enters: with 16 slices, INIT 5 is the second beat of a bar. P-locks on INIT jump around in the loop.
+- DECAY at 100 % is **HOLD**: it sounds until stop or mute. Below that the loop sounds once through and fades.
+- PITCH goes one octave up and down in BEATS and TONES. In REPITCH the tempo sets the pitch.
+- The length of the loop is always automatic. To set it by hand, use LOOP.
+- TONES on two tracks at most, tracks with LOOP included.
+- Modulation of MODE stays within the first five modes. P-locks reach all eight.
+- The official firmware turns the WARP modes into REPEAT.
+
+### GENSEQ
+
+<p align="center"><img src="docs/images/padbangers/genseq.webp" width="80%" alt="GENSEQ: the two pages of TURING and the first page of STEP"></p>
+
+A generative sequencer with the Turing Machine and the step sequencer of Padbangers Plaits. It is in SELECT DEVICE, with the CV
+devices, and needs a track of its own. MODE starts on TURING. The two modes have their own knobs, and keep their values when MODE is turned:
+
+| Page | TURING | STEP |
+|---|---|---|
+| 1 | MODE, LOCK, RANGE, LENGTH | MODE, PATTERN, DENSITY, LENGTH |
+| 2 | OCTAVE, SCALE, SPEED, OUTPUT | RANDOM, SPEED, SCALE, OUTPUT |
+| 3 | | RANGE, OCTAVE, GATE |
+
+| MODE | What it plays |
+|---|---|
+| TURING | a loop of up to 8 steps that changes by itself. LOCK: right = the loop stays, middle = all random, left = it stays and is twice as long. Every step plays, half a step long. The boxes are its 16 bits: the large ones in the middle are the loop, the small grey ones are outside it |
+| STEP | PATTERN chooses one of 128 patterns of 16 steps with accents. RANDOM mixes in random steps of the pattern without losing the place |
+
+- **OUTPUT** EXT plays the CV and gate outputs. T1 to T16 plays the device of that track; the steps of its pattern go on playing.
+  Each track also sends its notes on its MIDI channel. To hear the notes only once by MIDI, switch it off on one of the two tracks.
+- **SCALE**: MAIN, AUX and CHORD follow the project, or choose one of the 30 scales (User 1 to 10 included) in the key of the project.
+  It replaces the scale of the target track. OFF is chromatic in TURING and Hungarian minor in STEP, as on Plaits.
+- DENSITY (STEP) is how many of the 16 steps play. RANGE is how far the notes reach; at 100 % STEP plays the pattern as it is.
+- SPEED goes from 1/2 to 1/32, with triplets, always on the clock of the ARK. Shuffle is not applied.
+- The steps in the pattern of the GENSEQ track do not play, but their P-locks work, and so do scenes and modulation.
+- PLAY starts the loop of TURING again from its start: what it has turned into is not saved. Each new GENSEQ gets a random start.
+- Thanks: STEP follows the pattern generator of [DUB STAB PLAITS](https://github.com/Narti-Live/dub-base-Plaits) by Narti Live (MIT). TURING is our own
+  version of the idea of the Turing Machine by Tom Whitwell (Music Thing Modular).
+- The official firmware does not know this device: it opens such a track empty. Do not save the project there.
+
 ### ENVELOPE: LOOP and CONT
 
 <p align="center"><img src="docs/images/padbangers/envelope-loop.webp" width="80%" alt="The envelope with LOOP off, GATE and FREE"></p>
@@ -179,8 +252,8 @@ Records a loop from the ARK itself into a sample slot, for Sampler, Slicer, Gran
 
 - The loop is in the slot at once and plays with the next note. It is saved in the background to bank 6 (LOOP) as `REC_001` and up.
 - With all 16 slots in use it asks before it replaces the current one. Click REC again to cancel.
-- While anything is being recorded, the scene in the header (X01) blinks red, or orange while it waits for the bar. Pages without
-  it show a dot. Holding REC again on the page goes back.
+- While it records, the header fills with red from left to right: full means the loop is complete. While it waits for the bar, the
+  scene in the header (X01) blinks orange; pages without it show a dot. The CV Recorder blinks there too, red while it records. Holding REC again on the page goes back.
 - The memory is shared with the loaded samples: about 80 seconds if nothing else is loaded.
 - The ARK needs at least one sample in bank 1 to open a sample player, as in the official firmware.
 
@@ -215,7 +288,7 @@ the ARK.
 - The CV sequencer and the ARK need the same clock. Pitch is recorded in semitones.
 - The REC button still records only the curve, as before. SMOOTH, CC RANGE and MIDI OUT work as before.
 
-**Install:** download `ARK_padbangers-firmware_1.10-pb4.hex` from the
+**Install:** download `ARK_padbangers-firmware_1.10-pb5.hex` from the
 [Releases](https://github.com/padbangers/ark-padbangers/releases) and load it with
 [Teensy Loader](https://www.pjrc.com/teensy/loader.html), as described under *Installing the firmware* below.
 To go back, install the official firmware with the web updater
@@ -224,7 +297,7 @@ at [tesseractmodular.com/ARK](https://tesseractmodular.com/ARK/).
 The shortcuts are in `src/UI.h` (block "Padbangers Firmware", called from `processUI()` and
 `readUserInputs()`), the favorite pages in `src/MenuSystem.h` (`favPages`), AUTO in
 `src/scopeUI.h`, TEXTURE in `lib/Audio/texture_core.cpp` and `src/voice.h` (`TextureSynth`),
-LOOP in `lib/Audio/loop_core.cpp`, `lib/Audio/loop_tones.cpp` and `src/voice.h` (`WarpLoop`),
+GENSEQ in `lib/Audio/gen_core.cpp`, `src/genSeq.h` and `src/voice.h` (`GenSeq`), LOOP in `lib/Audio/loop_core.cpp`, `lib/Audio/loop_tones.cpp` and `src/voice.h` (`WarpLoop`),
 the loop of ENVELOPE in `lib/Audio/env_core.cpp` and `src/voice.h` (`Envelope`), recording in `src/recorder.h` and `src/cvRecorder.h`. Build with `pio run -e teensy41`. More: [padbangers.com/befaco-ark-firmware.html](https://padbangers.com/befaco-ark-firmware.html).
 
 Licensed like the original under the [PolyForm Noncommercial License 1.0.0](LICENSES/PolyForm-Noncommercial-1.0.0.md)

@@ -18,6 +18,7 @@ enum PadsActive : uint8_t { PADS_SAMPLE = 1, PADS_SAVE = 2, PADS_SESSION = 4, PA
 uint8_t padsActive = 0;
 
 #include "cvRecorder.h"
+#include "genSeq.h"
 
 class RecordTap : public AudioStream
 {
@@ -879,12 +880,20 @@ FLASHMEM void recEdit(uint16_t id, int8_t amount)
     }
 }
 
-// mark in the header: 0 nothing, 1 waiting for the bar, 2 recording
+// Sample REC in the header: how much of the loop is there, 1 to width pixels. 0: it is not recording
+FLASHMEM uint8_t recSampleBar(uint8_t width)
+{
+    if(recSample::state != recSample::RECORDING) return 0;
+    const float frames = recSample::length_ != 0 ? recSample::length_ : recExactFrames(recSample::bars);
+    return constrain((int)(width * (sampleTap.buf.written / frames)), 1, (int)width);
+}
+
+// mark in the header: 0 nothing, 1 waiting for the bar, 2 recording. Sample REC has its bar for that: recSampleBar
 bool recBlink = false;
 FLASHMEM uint8_t recHeader()
 {
     if(recSession::state == recSession::RUNNING) return 2;
-    return max((uint8_t)recSample::state, cvRecHeader());
+    return max((uint8_t)(recSample::state == recSample::WAITING ? 1 : 0), cvRecHeader());
 }
 
 // ---- Loop --------------------------------------------------------------------------------------------------------
@@ -913,6 +922,7 @@ FLASHMEM void padsBlock()
     {
         refresh = 0;
         if(selMenu >= SREC_SOURCE && selMenu <= SREC_START) displayNeedsUpdate = true;
+        if(messageOn == NO_MESSAGE && recSample::state == recSample::RECORDING) displayNeedsUpdate = true;     // the bar
     }
 }
 

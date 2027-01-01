@@ -10,6 +10,8 @@ esta clase tiene la gestión de la posicion de las pistas, cambios de patron etc
 extern uint8_t padsActive;  // recorder.h
 uint16_t cvLive = 0;        // CV Recorder: tracks that play what comes in, not their pattern (cvRecorder.h)
 bool cvRecorderSend(uint8_t t, bool on);
+bool genRestart = true;     // GENSEQ (genSeq.h): its next tic is the first one
+void genSeqTic();
 void padsPlay();
 
 class sequencer
@@ -420,6 +422,7 @@ class sequencer
         pos[MASTER_TRACK] = 0;
         divCount[MASTER_TRACK] = -1;
         masterAhead = false;
+        genRestart = true;
         barCheck();
     }
 
@@ -760,6 +763,7 @@ class sequencer
 
         if(padsActive != 0) padsPlay();     // Sample REC waits for this (Padbangers, recorder.h)
         grid();
+        genSeqTic();
 
         // R E S E T fix
         // esto no se de que va...
@@ -922,7 +926,7 @@ class sequencer
     // fuente que reemplaza, o traspose); si no, salen de la fuente (otro track, MIDI...)
     inline bool ownPatternTriggers(uint8_t t)
     {
-        if(bitRead(cvLive, t)) return false;
+        if(bitRead(cvLive, t) || chan[t].device == GENSEQ) return false;
         return trackSource[t] == t || trackSource[t] >= SOURCE_LFO_1
             || (dualMonitor(t) && fullOverrideSource(t)) || traspose(t);
     }
@@ -1783,6 +1787,7 @@ class sequencer
                 microGrid();
             }
         }
+        genSeqTic();
     }
     
     void mainCheck()
@@ -2328,7 +2333,7 @@ class sequencer
                 wavesFx[i]->setParam(SynthVoice::param_::update__, noteOn);
             }
         }
-        if(chan[track].device == CV_RECORDER && cvRecorderSend(track, noteOn)) return;
+        if((chan[track].device == CV_RECORDER || chan[track].device == GENSEQ) && cvRecorderSend(track, noteOn)) return;
         bitWrite(triggOut, track, noteOn);
     }
     
@@ -2832,6 +2837,8 @@ public:
     }
     // the pattern takes the note for one of its own that is still on, and ends it before the next
     FLASHMEM void liveHold(uint8_t t, bool on) { lengControl[t] = on ? 255 : 0; }
+    // whether it is still that one: the grid takes one away per tic, and GENSEQ holds it again after each
+    FLASHMEM bool liveHeld(uint8_t t) const { return lengControl[t] >= 252 && lengControl[t] <= 255; }
     // the pattern takes over, on its step phase
     FLASHMEM void liveEnd(uint8_t t, uint8_t phase, bool held)
     {

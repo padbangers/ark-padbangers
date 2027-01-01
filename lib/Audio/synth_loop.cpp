@@ -94,6 +94,13 @@ FLASHMEM void AudioSynthLoop::closeTones()
 
 void AudioSynthLoop::update(void)
 {
+	if (on && after && after->isSilent()) { core.stop(); on = false; }
+	for (unsigned int i = 0; i < num_inputs; i++) {
+		audio_block_t *in = receiveReadOnly(i);
+		if (!in) continue;
+		if (!on) transmit(in, i);
+		release(in);
+	}
 	if (!on) return;
 	audio_block_t *block[2];
 	block[0] = allocate();

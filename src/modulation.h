@@ -18,6 +18,13 @@ int calcMod(uint8_t track, uint8_t param, int val)
         if(param >= DEV_1_PARAM && param <= DEV_8_PARAM)
         {
             maxValue = devMaxVar(track, param - DEV_1_PARAM);
+            // MODE del Slicer: los WARP son nuevos. La modulación se queda en los cinco de siempre (los proyectos
+            // guardados suenan igual) y no saca de un WARP
+            if(chan[track].device == SLICER && param == DEV_1_PARAM + loopPlayer::param_::selectLoopPlayMode)
+            {
+                if(loopPlayer::isWarp(val)) return val;
+                maxValue = loopPlayer::LAST_SLICE_MODE;
+            }
         }
         else 
         if(param >= DEV_FX_1_PARAM && param <= DEV_FX_4_PARAM)

@@ -274,6 +274,8 @@ PROGMEM static const MenuLineDef deviceConfigLines[] = {
   {"Sample Pool", SAMPLE_LOADER, true, MENU_LINE_PLAIN},     // con hijo: Samples on SD (initMenu)
   {"Wavetable", WAVETABLE_LOAD, true, MENU_LINE_OPENS},
   {"Sample REC", SAMPLE_REC_MENU, false, MENU_LINE_OPENS},   // with its own lines (initMenu)
+  {"Delete Device", DEVICE_DELETE, false, MENU_LINE_ASK},    // instead of No Device and No FX in the lists
+  {"Delete FX", DEVICE_FX_DELETE, false, MENU_LINE_ASK},
 };
 const uint8_t DEVICE_CONFIG_LINES = sizeof(deviceConfigLines) / sizeof(deviceConfigLines[0]);
 
@@ -396,6 +398,18 @@ FLASHMEM
 void askInitProject()
 {
   printMsg("Init project?", true, false, DIALOG_CRITICAL);
+}
+
+FLASHMEM
+void askDeleteDevice()
+{
+  printMsg("Delete device?", true, false, DIALOG_CRITICAL);
+}
+
+FLASHMEM
+void askDeleteFx()
+{
+  printMsg("Delete FX?", true, false, DIALOG_CRITICAL);
 }
 
 FLASHMEM
@@ -550,11 +564,11 @@ void printCpu()
   // Arial_12_Bold y las 8 líneas pisarían la barra de abajo
   tft.setFont(Arial_10);
   tft.setCursor(0, 4); // un poco más abajo: arriba está la barra de progreso
-  tft.setTextColor(Green);
+  tft.setTextColor(valueText());
 
   tft.print("Firmware ");
   tft.print(firmwareVersion / 100.0f);
-  tft.println(" PB4");   // Padbangers Firmware
+  tft.println(" PB5");   // Padbangers Firmware
 
   float cpu = AudioProcessorUsage();
   if(cpu > 85.0f) tft.setTextColor(Red);
@@ -843,7 +857,7 @@ void initMenu()
   for(uint8_t i = 0; i < DEVICE_CONFIG_LINES; i++)
   {
     const MenuLineDef& d = deviceConfigLines[i];
-    MenuItem* line = new MenuItem(d.title, d.id, d.special ? makeItSpecial : nullptr, d.kind);
+    MenuItem* line = new MenuItem(d.title, d.id, d.special ? makeItSpecial : d.id == DEVICE_DELETE ? askDeleteDevice : d.id == DEVICE_FX_DELETE ? askDeleteFx : nullptr, d.kind);
     menuDeviceSettings->addChild(line);
     if(d.id == SAMPLE_LOADER)
       line->addChild(new MenuItem("Samples on SD", SAMPLES_ON_MICROSD_2, makeItSpecial, MENU_LINE_OPENS));

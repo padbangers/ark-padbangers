@@ -58,7 +58,8 @@ static const uint16_t SCOPE_FIXED_COLOR[6] = {
     SCOPE_RGB(240, 240, 110), // E amarillo
     SCOPE_RGB(255, 120, 90),  // F coral
 };
-#define SCOPE_CH_COLOR(ch) ((ch) == 0 ? UiScope : SCOPE_FIXED_COLOR[ch])
+// en Padbangers el A es rojo y el F, verde, para que no se confundan
+#define SCOPE_CH_COLOR(ch) ((ch) == 0 ? UiScope : (ch) == 5 && uiPad ? SCOPE_RGB(90, 225, 130) : SCOPE_FIXED_COLOR[ch])
 #define SCOPE_GRID DarkerGrey
 #define SCOPE_AXIS DarkGrey
 #define SCOPE_TEXT LightGrey
@@ -1057,7 +1058,7 @@ void drawScopeHeader(int16_t textY)
     for(uint8_t ch = 0; ch < 6; ch++)
     {
         const int16_t cx = firstX + ch * PITCH;
-        const uint16_t color = scopeOn[ch] ? SCOPE_CH_COLOR(ch) : scopeDim(SCOPE_CH_COLOR(ch), 70);
+        const uint16_t color = scopeOn[ch] ? SCOPE_CH_COLOR(ch) : scopeDim(SCOPE_CH_COLOR(ch), uiPad ? 140 : 70);
         char letter[2] = {(char)('A' + ch), 0};
         if(ch == scopeChannel)
         {
